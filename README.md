@@ -1,0 +1,19 @@
+# SSE RoleLogic Web
+
+Next.js 15 + TypeScript + MongoDB web dashboard for the **SSE RoleLogic** Discord bot.
+
+## Features
+- **Interactive Role Orbit Solar System UI:** Visualize Autoroles (inner orbit), Conditional RoleLogic `AND`/`OR` rules (middle orbit), Reaction Role panels (outer orbit), and the bot's Discord **Hierarchy Ceiling** live from your server's real roles and colours.
+- **Conditional RoleLogic Studio:** Create, edit, pause/resume, delete, dry-run simulate, and reconcile `AND`/`OR` role automation rules (`role_logics`).
+- **Autorole Manager:** Configure instant new-member role assignment with hierarchy safety checks (`rolelogic_autoroles`).
+- **Reaction Roles Panel Builder:** Visual studio for **Buttons**, **Dropdowns**, and **Emoji Reactions** panels with **Embed / Plain** live Discord preview and multi-group (`exclusive` / `multi`) controls (`reaction_role_panels`).
+- **Safeguard & Ownership Audit:** Inspect bot-managed assignments (`rolelogic_managed_assignments`, `reaction_role_assignments`) and live bot sync jobs (`rolelogic_web_sync`).
+- **SSE Accounts SSO:** Sign in once with `sse-account.vercel.app` using `openid profile email offline_access sse:servers sse:roles`.
+
+## Setup
+1. Register an OAuth app in **SSE Accounts → Developers → OAuth / SSO Apps**:
+   - Redirect URI: `https://your-domain.vercel.app/api/auth/callback/sse`
+   - Scopes: `openid profile email offline_access sse:servers sse:roles`
+   - Check **Trusted First-Party SSE Website** and **Show in SSE App Launcher & Homepage**.
+2. Add the environment variables from `.env.example` to Vercel.
+3. Add `cogs/web_sync.py` (included in the bot sync patch) to your `sse-rolelogic` Python bot so web panel creates/edits/deletes and manual reconciliations sync to Discord within 5 seconds.
