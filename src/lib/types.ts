@@ -1,0 +1,118 @@
+export interface DiscordGuildSummary {
+  id: string;
+  name: string;
+  icon: string | null;
+  iconUrl: string | null;
+  owner: boolean;
+  permissions: string;
+  botInstalled: boolean;
+  logicCount: number;
+  autoroleCount: number;
+  panelCount: number;
+}
+
+export interface DiscordRoleDTO {
+  id: string;
+  name: string;
+  color: number;
+  hexColor: string;
+  position: number;
+  managed: boolean;
+  isDefault: boolean;
+  assignableByBot: boolean;
+  aboveBotCeiling: boolean;
+}
+
+export interface DiscordChannelDTO {
+  id: string;
+  name: string;
+  type: number;
+  position: number;
+  parentId: string | null;
+}
+
+export interface BotPermissionsCheck {
+  hasManageRoles: boolean;
+  hasViewChannel: boolean;
+  hasSendMessages: boolean;
+  hasEmbedLinks: boolean;
+  hasReadHistory: boolean;
+  hasAddReactions: boolean;
+  botTopRoleId: string | null;
+  botTopRoleName: string | null;
+  botTopRolePosition: number;
+}
+
+export interface RoleLogicRuleDTO {
+  id: string;
+  guildId: string;
+  name: string;
+  targetRoleId: string;
+  operator: "AND" | "OR";
+  conditionRoleIds: string[];
+  enabled: boolean;
+  createdBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AutoroleConfigDTO {
+  guildId: string;
+  enabled: boolean;
+  roleIds: string[];
+  updatedAt: string | null;
+}
+
+export interface ReactionRoleOptionDTO {
+  role_id: string;
+  emoji: string;
+  label: string;
+  description: string;
+  group: string;
+  group_mode: "exclusive" | "multi";
+  max_select: number;
+}
+
+export interface ReactionRolePanelDTO {
+  panelId: string;
+  guildId: string;
+  channelId: string;
+  messageId: string;
+  pendingSync: boolean;
+  title: string;
+  description: string;
+  mode: "reaction" | "buttons" | "dropdown";
+  messageType: "embed" | "plain";
+  options: ReactionRoleOptionDTO[];
+  createdBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface SyncJobDTO {
+  id: string;
+  action: string;
+  panelId: string | null;
+  status: "pending" | "processing" | "done" | "error";
+  result: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditOverviewDTO {
+  managedAssignmentsCount: number;
+  reactionAssignmentsCount: number;
+  recentManaged: Array<{
+    memberId: string;
+    roleId: string;
+    addedAt: string | null;
+  }>;
+  recentReaction: Array<{
+    memberId: string;
+    panelId: string;
+    roleId: string;
+    createdAt: string | null;
+  }>;
+  recentSyncJobs: SyncJobDTO[];
+}
