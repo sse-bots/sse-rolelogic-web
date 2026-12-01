@@ -10,6 +10,7 @@ import {
   getCookieSecurityOptions,
   getOAuthClientId,
   getOAuthClientSecret,
+  sanitizeNextPath,
   type StoredRoleLogicSession,
 } from "@/lib/auth";
 
@@ -95,6 +96,7 @@ export async function GET(req: Request) {
   const tokenData = (await tokenRes.json()) as {
     access_token?: string;
     refresh_token?: string;
+    expires_in?: number;
   };
   if (!tokenData.access_token) {
     return fail("SSE Accounts did not return an access token.");
@@ -149,22 +151,17 @@ export async function GET(req: Request) {
     },
     accessToken: tokenData.access_token,
     refreshToken: tokenData.refresh_token || null,
-    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 30,
+    expiresAt: Date.now() + Math.max(60, Number(tokenData.expires_in) || 3600) * 1000,
   };
 
-  const target =
-    saved.nextPath &&
-    saved.nextPath.startsWith("/") &&
-    !saved.nextPath.startsWith("//")
-      ? saved.nextPath
-      : "/dashboard";
+  const target = sanitizeNextPath(saved.nextPath);
 
   const res = NextResponse.redirect(new URL(target, appBase));
   res.cookies.delete(OAUTH_STATE_COOKIE);
   res.cookies.set(
     SESSION_COOKIE,
     encryptCookiePayload(sessionPayload),
-    getCookieSecurityOptions(60 * 60 * 24 * 30)
+    getCookieSecurityOptions(sessionPayload.refreshToken ? 60 * 60 * 24 * 30 : Math.max(60, Math.floor((sessionPayload.expiresAt - Date.now()) / 1000)))
   );
   return res;
 }

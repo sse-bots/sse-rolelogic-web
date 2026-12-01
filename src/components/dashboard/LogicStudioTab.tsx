@@ -219,7 +219,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
           <button
             type="button"
             onClick={() => setSimOpen((v) => !v)}
@@ -254,7 +254,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
             <button
               type="button"
               onClick={() => setSimRoles([])}
-              className="text-[11px] font-bold text-slate-400 hover:text-white"
+              className="rl-text-muted text-[11px] font-bold hover:text-indigo-400"
             >
               Clear
             </button>
@@ -276,8 +276,8 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                   }
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
                     active
-                      ? "border-cyan-400 bg-cyan-500/20 text-white"
-                      : "rl-inset rl-text-muted hover:text-white"
+                      ? "border-cyan-400 bg-cyan-500/20 rl-text-primary"
+                      : "rl-inset rl-text-muted hover:text-indigo-400"
                   }`}
                 >
                   <span
@@ -305,7 +305,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                   return (
                     <span
                       key={m.id}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-extrabold text-emerald-300"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-extrabold text-emerald-500"
                     >
                       <Check className="h-3 w-3" />@{tr?.name || m.targetRoleId}{" "}
                       <span className="text-[10px] font-normal opacity-80">
@@ -381,6 +381,13 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                     @{r.name}
                   </option>
                 ))}
+                {/* Editing a rule whose target is no longer assignable: keep it visible
+                    (instead of a blank select) so the user can see what to change. */}
+                {targetRoleId && !assignableRoles.some((r) => r.id === targetRoleId) && (
+                  <option value={targetRoleId} disabled>
+                    {`@${roleMap.get(targetRoleId)?.name || "deleted role"} (unavailable)`}
+                  </option>
+                )}
               </select>
             </div>
 
@@ -397,7 +404,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                     className={`rounded-lg py-1.5 text-xs font-extrabold transition ${
                       operator === op
                         ? "bg-indigo-600 text-white"
-                        : "rl-text-muted hover:text-white"
+                        : "rl-text-muted hover:text-indigo-400"
                     }`}
                   >
                     {op === "AND" ? "AND (All)" : "OR (Any)"}
@@ -416,7 +423,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                 value={roleSearch}
                 onChange={(e) => setRoleSearch(e.target.value)}
                 placeholder="Filter roles..."
-                className="rl-input w-48 rounded-lg px-2.5 py-1 text-[11px]"
+                className="rl-input w-full rounded-lg px-2.5 py-1.5 text-[11px] sm:w-48"
               />
             </div>
 
@@ -430,8 +437,8 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                     onClick={() => toggleConditionRole(r.id)}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
                       picked
-                        ? "border-indigo-400 bg-indigo-500/25 text-white"
-                        : "border-slate-700/70 bg-slate-900/50 text-slate-300 hover:border-indigo-500/50"
+                        ? "border-indigo-400 bg-indigo-500/25 rl-text-primary"
+                        : "rl-inset rl-text-secondary hover:border-indigo-500/50"
                     }`}
                   >
                     <span
@@ -533,7 +540,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                       disabled={busyId === rule.id}
                       onClick={() => void toggleEnabled(rule)}
                       title={rule.enabled ? "Pause rule" : "Resume rule"}
-                      className="rl-inset rl-text-secondary rounded-lg p-1.5 hover:text-amber-400"
+                      className="rl-inset rl-text-secondary rl-tap flex items-center justify-center rounded-lg p-1.5 hover:text-amber-400"
                     >
                       {rule.enabled ? (
                         <Pause className="h-3.5 w-3.5" />
@@ -545,7 +552,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                       type="button"
                       onClick={() => openEdit(rule)}
                       title="Edit rule"
-                      className="rl-inset rl-text-secondary rounded-lg p-1.5 hover:text-indigo-400"
+                      className="rl-inset rl-text-secondary rl-tap flex items-center justify-center rounded-lg p-1.5 hover:text-indigo-400"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                     </button>
@@ -554,7 +561,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                       disabled={busyId === rule.id}
                       onClick={() => void deleteRule(rule)}
                       title="Delete rule"
-                      className="rl-inset rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                      className="rl-inset rl-tap flex items-center justify-center rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -564,7 +571,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                 {/* Visual Logic Chain Diagram */}
                 <div className="rl-inset space-y-2.5 rounded-2xl p-3 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[10px] font-black uppercase text-slate-400">
+                    <span className="rl-text-muted font-mono text-[10px] font-black uppercase">
                       IF
                     </span>
                     {rule.conditionRoleIds.map((cid, i) => {
@@ -572,7 +579,7 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                       return (
                         <span key={cid} className="inline-flex items-center gap-1.5">
                           <span
-                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold text-white"
+                            className="rl-text-primary inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold"
                             style={{
                               borderColor: `${cr?.hexColor || "#6366f1"}77`,
                               backgroundColor: `${cr?.hexColor || "#6366f1"}20`,
@@ -594,12 +601,12 @@ export function LogicStudioTab({ guildId, roles, logics, onChanged }: Props) {
                     })}
                   </div>
 
-                  <div className="flex items-center gap-2 border-t border-slate-800/70 pt-2">
+                  <div className="rl-divider flex flex-wrap items-center gap-2 border-t pt-2">
                     <span className="font-mono text-[10px] font-black uppercase text-emerald-400">
                       GRANT →
                     </span>
                     <span
-                      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold text-white"
+                      className="rl-text-primary inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold"
                       style={{
                         borderColor: `${target?.hexColor || "#a855f7"}99`,
                         backgroundColor: `${target?.hexColor || "#a855f7"}26`,

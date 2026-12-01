@@ -11,11 +11,13 @@ import {
   LayoutGrid,
   LogIn,
   LogOut,
+  Menu,
   Moon,
   Orbit,
   Plus,
   ShieldCheck,
   Sun,
+  X,
 } from "lucide-react";
 import { useThemeMode } from "@/components/ThemeProvider";
 import type { RoleLogicUser } from "@/lib/auth";
@@ -41,7 +43,9 @@ export function TopNavbar() {
   const [ecoApps, setEcoApps] = useState<EcosystemApp[]>([]);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
+  const mobileRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +71,16 @@ export function TopNavbar() {
   }, [pathname]);
 
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
+    setMobileOpen(false);
+    setLauncherOpen(false);
+    setUserMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    function onDocClick(e: MouseEvent | TouchEvent) {
+      if (mobileRef.current && !mobileRef.current.contains(e.target as Node)) {
+        setMobileOpen(false);
+      }
       if (launcherRef.current && !launcherRef.current.contains(e.target as Node)) {
         setLauncherOpen(false);
       }
@@ -79,12 +92,15 @@ export function TopNavbar() {
       if (e.key === "Escape") {
         setLauncherOpen(false);
         setUserMenuOpen(false);
+        setMobileOpen(false);
       }
     }
     document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("touchstart", onDocClick);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("touchstart", onDocClick);
       document.removeEventListener("keydown", onKey);
     };
   }, []);
@@ -115,7 +131,7 @@ export function TopNavbar() {
                 Role Orbit
               </span>
             </div>
-            <div className="truncate text-[10px] text-slate-400">
+            <div className="hidden truncate text-[10px] text-slate-400 min-[380px]:block">
               Discord Role Automation Studio
             </div>
           </div>
@@ -158,13 +174,65 @@ export function TopNavbar() {
         </nav>
 
         {/* Right Controls */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Mobile navigation (the center links are hidden below md) */}
+          <div ref={mobileRef} className="relative md:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen((v) => !v);
+                setLauncherOpen(false);
+                setUserMenuOpen(false);
+              }}
+              aria-label={mobileOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileOpen}
+              className="rl-tap flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/90 p-2 text-slate-300 transition hover:border-indigo-500/60 hover:text-white"
+            >
+              {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+            {mobileOpen && (
+              <nav className="fixed inset-x-3 top-[4.25rem] z-50 space-y-1 rounded-2xl border border-slate-700/80 bg-[#0b1124] p-2 shadow-2xl">
+                <Link
+                  href="/"
+                  className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${
+                    pathname === "/" ? "bg-indigo-500/20 text-indigo-300" : "text-slate-200 hover:bg-slate-800/80"
+                  }`}
+                >
+                  <Orbit className="h-4 w-4 text-indigo-400" />
+                  Home
+                </Link>
+                <Link
+                  href="/dashboard"
+                  className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${
+                    pathname.startsWith("/dashboard")
+                      ? "bg-indigo-500/20 text-indigo-300"
+                      : "text-slate-200 hover:bg-slate-800/80"
+                  }`}
+                >
+                  <LayoutDashboard className="h-4 w-4 text-indigo-400" />
+                  Dashboard
+                </Link>
+                {botInviteUrl && (
+                  <a
+                    href={botInviteUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold text-slate-200 hover:bg-slate-800/80"
+                  >
+                    <Plus className="h-4 w-4 text-emerald-400" />
+                    Invite Bot
+                  </a>
+                )}
+              </nav>
+            )}
+          </div>
+
           {/* Dark / Light Mode Toggle */}
           <button
             type="button"
             onClick={toggleMode}
             aria-label="Toggle theme"
-            className="rounded-xl border border-slate-800 bg-slate-900/90 p-2 text-slate-300 transition hover:border-indigo-500/60 hover:text-white"
+            className="rl-tap flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/90 p-2 text-slate-300 transition hover:border-indigo-500/60 hover:text-white"
           >
             {mode === "dark" ? (
               <Sun className="h-4 w-4 text-amber-400" />
@@ -180,9 +248,10 @@ export function TopNavbar() {
               onClick={() => {
                 setLauncherOpen((v) => !v);
                 setUserMenuOpen(false);
+                setMobileOpen(false);
               }}
               aria-label="SSE Ecosystem Apps"
-              className={`rounded-xl border p-2 transition ${
+              className={`rl-tap flex items-center justify-center rounded-xl border p-2 transition ${
                 launcherOpen
                   ? "border-indigo-500 bg-indigo-500/20 text-indigo-300"
                   : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-indigo-500/60 hover:text-white"
@@ -192,7 +261,7 @@ export function TopNavbar() {
             </button>
 
             {launcherOpen && (
-              <div className="absolute right-0 top-12 z-50 w-72 rounded-2xl border border-slate-700/80 bg-[#0b1124] p-3 shadow-2xl">
+              <div className="fixed inset-x-3 top-[4.25rem] z-50 max-h-[75dvh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#0b1124] p-3 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-72">
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     SSE Ecosystem
@@ -276,6 +345,7 @@ export function TopNavbar() {
                 onClick={() => {
                   setUserMenuOpen((v) => !v);
                   setLauncherOpen(false);
+                  setMobileOpen(false);
                 }}
                 className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 py-1.5 pl-1.5 pr-2.5 text-xs font-semibold text-white transition hover:border-indigo-500/60"
               >
@@ -298,7 +368,7 @@ export function TopNavbar() {
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 top-12 z-50 w-56 rounded-2xl border border-slate-700/80 bg-[#0b1124] p-2 shadow-2xl">
+                <div className="fixed inset-x-3 top-[4.25rem] z-50 rounded-2xl border border-slate-700/80 bg-[#0b1124] p-2 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-56">
                   <div className="border-b border-slate-800 px-3 py-2">
                     <div className="truncate text-xs font-bold text-white">
                       {user.name}
@@ -341,7 +411,7 @@ export function TopNavbar() {
           ) : (
             <a
               href="/api/auth/login?next=/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 px-3 py-2.5 text-xs font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110 sm:px-4"
             >
               <LogIn className="h-3.5 w-3.5" />
               Sign In

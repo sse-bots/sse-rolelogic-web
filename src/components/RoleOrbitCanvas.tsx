@@ -142,6 +142,29 @@ export function RoleOrbitCanvas({
   const visibleReactions = reactionItems.slice(0, 4);
   const visibleAbove = aboveCeilingRoles.slice(0, 3);
 
+  type Info = { title: string; detail: string; color: string };
+  const showInfo = (info: Info) => setHoveredInfo(info);
+  const reactionInfo = (item: OrbitRolePill): Info => ({
+    title: `${item.name}${item.badge ? ` · ${item.badge}` : ""}`,
+    detail: item.detail,
+    color: item.color,
+  });
+  const logicInfo = (chain: OrbitLogicChain, condNames: string): Info => ({
+    title: `Logic: ${chain.name} (${chain.enabled ? "Active" : "Paused"})`,
+    detail: `IF ${condNames} → GRANT ${chain.target.name}`,
+    color: chain.target.color,
+  });
+  const autoInfo = (item: OrbitRolePill): Info => ({
+    title: `Autorole: ${item.name}`,
+    detail: item.detail,
+    color: item.color,
+  });
+  const aboveInfo = (r: OrbitRolePill): Info => ({
+    title: `${r.name} (Above Bot Limit)`,
+    detail: r.detail,
+    color: "#f43f5e",
+  });
+
   const stageHeight = compact ? "min-h-[400px] sm:min-h-[450px]" : "min-h-[440px] sm:min-h-[500px]";
 
   return (
@@ -187,14 +210,9 @@ export function RoleOrbitCanvas({
               visibleAbove.map((r) => (
                 <span
                   key={r.id}
-                  onMouseEnter={() =>
-                    setHoveredInfo({
-                      title: `${r.name} (Above Bot Limit)`,
-                      detail: r.detail,
-                      color: "#f43f5e",
-                    })
-                  }
-                  className="cursor-default rounded-full border border-rose-400/40 bg-slate-950/90 px-2.5 py-0.5 text-[11px] font-bold text-rose-200"
+                  onMouseEnter={() => showInfo(aboveInfo(r))}
+                  onClick={() => showInfo(aboveInfo(r))}
+                  className="max-w-full cursor-default truncate rounded-full border border-rose-400/40 bg-slate-950/90 px-2.5 py-0.5 text-[11px] font-bold text-rose-200"
                 >
                   {r.name}
                 </span>
@@ -215,13 +233,20 @@ export function RoleOrbitCanvas({
 
       {/* Solar System Concentric Rings */}
       <div
-        className={`relative mx-auto mt-3 flex h-[310px] w-full max-w-[440px] items-center justify-center sm:h-[345px] ${
+        className={`rl-orbit-system relative mx-auto mt-3 flex w-full max-w-[440px] items-center justify-center ${
           paused ? "rl-orbit-paused" : ""
         }`}
+        style={{ height: "calc(var(--ring-out) + 16px)" }}
       >
         {/* Outer Orbit Ring: Reaction Roles */}
-        <div className="pointer-events-none absolute h-[296px] w-[296px] rounded-full border border-emerald-400/30 shadow-[0_0_24px_rgba(16,185,129,0.12)] sm:h-[330px] sm:w-[330px]" />
-        <div className="rl-orbit-cw-slow absolute h-[296px] w-[296px] sm:h-[330px] sm:w-[330px]">
+        <div
+          className="pointer-events-none absolute rounded-full border border-emerald-400/30 shadow-[0_0_24px_rgba(16,185,129,0.12)]"
+          style={{ width: "var(--ring-out)", height: "var(--ring-out)" }}
+        />
+        <div
+          className="rl-orbit-cw-slow absolute"
+          style={{ width: "var(--ring-out)", height: "var(--ring-out)" }}
+        >
           {visibleReactions.map((item, idx) => {
             const angle = (idx / Math.max(1, visibleReactions.length)) * 360 + 25;
             return (
@@ -229,20 +254,16 @@ export function RoleOrbitCanvas({
                 key={item.id}
                 className="absolute left-1/2 top-1/2"
                 style={{
-                  transform: `rotate(${angle}deg) translateY(-148px) rotate(-${angle}deg)`,
+                  transform: `rotate(${angle}deg) translateY(calc(var(--ring-out) / -2)) rotate(-${angle}deg)`,
                 }}
               >
                 <div className="rl-orbit-cw-slow-counter -translate-x-1/2 -translate-y-1/2">
                   <button
                     type="button"
-                    onMouseEnter={() =>
-                      setHoveredInfo({
-                        title: `${item.name}${item.badge ? ` · ${item.badge}` : ""}`,
-                        detail: item.detail,
-                        color: item.color,
-                      })
-                    }
-                    className="flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-slate-950/95 px-2.5 py-1 text-[10px] font-bold text-white shadow-lg transition hover:scale-105"
+                    onMouseEnter={() => showInfo(reactionInfo(item))}
+                    onFocus={() => showInfo(reactionInfo(item))}
+                    onClick={() => showInfo(reactionInfo(item))}
+                    className="flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-slate-950/95 px-2 py-1 text-[9px] font-bold text-white shadow-lg transition hover:scale-105 sm:px-2.5 sm:text-[10px]"
                     style={{
                       borderColor: `${item.color}88`,
                       boxShadow: `0 0 14px ${item.color}33`,
@@ -252,9 +273,11 @@ export function RoleOrbitCanvas({
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: item.color }}
                     />
-                    <span>{item.name}</span>
+                    <span className="truncate" style={{ maxWidth: "var(--pill-max)" }}>
+                      {item.name}
+                    </span>
                     {item.badge && (
-                      <span className="rounded bg-slate-800 px-1 text-[8px] uppercase text-slate-300">
+                      <span className="hidden rounded bg-slate-800 px-1 text-[8px] uppercase text-slate-300 sm:inline">
                         {item.badge}
                       </span>
                     )}
@@ -266,8 +289,14 @@ export function RoleOrbitCanvas({
         </div>
 
         {/* Middle Orbit Ring: Conditional RoleLogic (AND/OR) */}
-        <div className="pointer-events-none absolute h-[212px] w-[212px] rounded-full border border-violet-400/40 shadow-[0_0_26px_rgba(139,92,246,0.18)] sm:h-[238px] sm:w-[238px]" />
-        <div className="rl-orbit-ccw-med absolute h-[212px] w-[212px] sm:h-[238px] sm:w-[238px]">
+        <div
+          className="pointer-events-none absolute rounded-full border border-violet-400/40 shadow-[0_0_26px_rgba(139,92,246,0.18)]"
+          style={{ width: "var(--ring-mid)", height: "var(--ring-mid)" }}
+        />
+        <div
+          className="rl-orbit-ccw-med absolute"
+          style={{ width: "var(--ring-mid)", height: "var(--ring-mid)" }}
+        >
           {visibleLogics.map((chain, idx) => {
             const angle = (idx / Math.max(1, visibleLogics.length)) * 360 + 60;
             const condNames = chain.conditions.map((c) => c.name).join(` ${chain.operator} `);
@@ -276,20 +305,16 @@ export function RoleOrbitCanvas({
                 key={chain.id}
                 className="absolute left-1/2 top-1/2"
                 style={{
-                  transform: `rotate(${angle}deg) translateY(-106px) rotate(-${angle}deg)`,
+                  transform: `rotate(${angle}deg) translateY(calc(var(--ring-mid) / -2)) rotate(-${angle}deg)`,
                 }}
               >
                 <div className="rl-orbit-ccw-med-counter -translate-x-1/2 -translate-y-1/2">
                   <button
                     type="button"
-                    onMouseEnter={() =>
-                      setHoveredInfo({
-                        title: `Logic: ${chain.name} (${chain.enabled ? "Active" : "Paused"})`,
-                        detail: `IF ${condNames} → GRANT ${chain.target.name}`,
-                        color: chain.target.color,
-                      })
-                    }
-                    className={`flex items-center gap-1 whitespace-nowrap rounded-full border bg-[#0b1026]/95 px-2.5 py-1 text-[10px] font-extrabold text-white shadow-lg transition hover:scale-105 ${
+                    onMouseEnter={() => showInfo(logicInfo(chain, condNames))}
+                    onFocus={() => showInfo(logicInfo(chain, condNames))}
+                    onClick={() => showInfo(logicInfo(chain, condNames))}
+                    className={`flex items-center gap-1 whitespace-nowrap rounded-full border bg-[#0b1026]/95 px-2 py-1 text-[9px] font-extrabold text-white shadow-lg transition hover:scale-105 sm:px-2.5 sm:text-[10px] ${
                       chain.enabled ? "" : "opacity-60"
                     }`}
                     style={{
@@ -300,7 +325,10 @@ export function RoleOrbitCanvas({
                     <span className="rounded bg-indigo-500/25 px-1 text-[8px] font-black text-indigo-300">
                       {chain.operator}
                     </span>
-                    <span style={{ color: chain.target.color }}>
+                    <span
+                      className="truncate"
+                      style={{ color: chain.target.color, maxWidth: "var(--pill-max)" }}
+                    >
                       {chain.target.name}
                     </span>
                   </button>
@@ -311,8 +339,14 @@ export function RoleOrbitCanvas({
         </div>
 
         {/* Inner Orbit Ring: Autorole */}
-        <div className="pointer-events-none absolute h-[132px] w-[132px] rounded-full border border-cyan-400/45 shadow-[0_0_22px_rgba(56,189,248,0.2)] sm:h-[148px] sm:w-[148px]" />
-        <div className="rl-orbit-cw-fast absolute h-[132px] w-[132px] sm:h-[148px] sm:w-[148px]">
+        <div
+          className="pointer-events-none absolute rounded-full border border-cyan-400/45 shadow-[0_0_22px_rgba(56,189,248,0.2)]"
+          style={{ width: "var(--ring-in)", height: "var(--ring-in)" }}
+        />
+        <div
+          className="rl-orbit-cw-fast absolute"
+          style={{ width: "var(--ring-in)", height: "var(--ring-in)" }}
+        >
           {visibleAuto.map((item, idx) => {
             const angle = (idx / Math.max(1, visibleAuto.length)) * 360;
             return (
@@ -320,27 +354,25 @@ export function RoleOrbitCanvas({
                 key={item.id}
                 className="absolute left-1/2 top-1/2"
                 style={{
-                  transform: `rotate(${angle}deg) translateY(-66px) rotate(-${angle}deg)`,
+                  transform: `rotate(${angle}deg) translateY(calc(var(--ring-in) / -2)) rotate(-${angle}deg)`,
                 }}
               >
                 <div className="rl-orbit-cw-fast-counter -translate-x-1/2 -translate-y-1/2">
                   <button
                     type="button"
-                    onMouseEnter={() =>
-                      setHoveredInfo({
-                        title: `Autorole: ${item.name}`,
-                        detail: item.detail,
-                        color: item.color,
-                      })
-                    }
-                    className="flex items-center gap-1 whitespace-nowrap rounded-full border bg-slate-950/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-md transition hover:scale-105"
+                    onMouseEnter={() => showInfo(autoInfo(item))}
+                    onFocus={() => showInfo(autoInfo(item))}
+                    onClick={() => showInfo(autoInfo(item))}
+                    className="flex items-center gap-1 whitespace-nowrap rounded-full border bg-slate-950/95 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-md transition hover:scale-105 sm:px-2 sm:text-[10px]"
                     style={{ borderColor: `${item.color}99` }}
                   >
                     <span
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: item.color }}
                     />
-                    <span>{item.name}</span>
+                    <span className="truncate" style={{ maxWidth: "var(--pill-max)" }}>
+                      {item.name}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -349,23 +381,26 @@ export function RoleOrbitCanvas({
         </div>
 
         {/* Center Sun Core (Server Emblem) */}
-        <div className="rl-core-glow relative z-10 flex h-20 w-20 flex-col items-center justify-center rounded-full border border-indigo-400/50 bg-gradient-to-br from-indigo-950 via-[#0d1430] to-slate-950 p-2 text-center sm:h-24 sm:w-24">
+        <div
+          className="rl-core-glow relative z-10 flex flex-col items-center justify-center rounded-full border border-indigo-400/50 bg-gradient-to-br from-indigo-950 via-[#0d1430] to-slate-950 p-1.5 text-center sm:p-2"
+          style={{ width: "var(--sun)", height: "var(--sun)" }}
+        >
           {centerIconUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={centerIconUrl}
               alt={centerTitle}
-              className="h-9 w-9 rounded-full border border-indigo-400/40 object-cover sm:h-10 sm:w-10"
+              className="h-8 w-8 rounded-full border border-indigo-400/40 object-cover sm:h-10 sm:w-10"
             />
           ) : (
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-white shadow-inner sm:h-9 sm:w-9">
               <Sparkles className="h-4 w-4" />
             </div>
           )}
-          <div className="mt-1 max-w-[74px] truncate text-[10px] font-black text-white">
+          <div className="mt-0.5 hidden max-w-[74px] truncate text-[10px] font-black text-white sm:mt-1 sm:block">
             {centerTitle}
           </div>
-          <div className="max-w-[74px] truncate text-[8px] font-semibold text-indigo-300">
+          <div className="hidden max-w-[74px] truncate text-[8px] font-semibold text-indigo-300 sm:block">
             {centerSubtitle}
           </div>
         </div>
@@ -403,7 +438,7 @@ export function RoleOrbitCanvas({
               </span>
             </div>
             <span className="text-[10px] text-indigo-300">
-              Hover any role pill to inspect rule
+              Tap or hover a role pill to inspect it
             </span>
           </div>
         )}

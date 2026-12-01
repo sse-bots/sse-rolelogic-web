@@ -37,10 +37,22 @@ export function AutoroleTab({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Reset local edits only when the SAVED config really changes. Depending on
+  // the array itself wiped unsaved selections on every background refresh
+  // because each refresh creates a new array instance.
+  const savedKey = `${autorole.enabled}|${autorole.roleIds.join(",")}`;
   useEffect(() => {
     setEnabled(autorole.enabled);
     setSelectedIds(autorole.roleIds);
-  }, [autorole.enabled, autorole.roleIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedKey]);
+
+  const roleIdSet = useMemo(() => new Set(roles.map((r) => r.id)), [roles]);
+  // Roles that were deleted from Discord but are still in the saved config.
+  const ghostIds = useMemo(
+    () => selectedIds.filter((id) => !roleIdSet.has(id)),
+    [selectedIds, roleIdSet]
+  );
 
   const logicTargetIds = useMemo(
     () => new Set(logics.map((l) => l.targetRoleId)),
@@ -64,25 +76,27 @@ export function AutoroleTab({
   async function handleSave() {
     setSaving(true);
     setError(null);
+    const cleanIds = selectedIds.filter((id) => roleIdSet.has(id));
     try {
       const res = await fetch(`/api/guilds/${guildId}/autorole`, {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          enabled: selectedIds.length > 0 ? enabled : false,
-          roleIds: selectedIds,
+          enabled: cleanIds.length > 0 ? enabled : false,
+          roleIds: cleanIds,
         }),
       });
-      const j = await res.json();
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(j.error || "Could not save Autorole settings.");
         return;
       }
+      setSelectedIds(cleanIds);
       await onChanged(
-        selectedIds.length === 0
+        cleanIds.length === 0
           ? "Autorole cleared."
-          : `Saved Autorole (${selectedIds.length} role(s), ${enabled ? "Active" : "Paused"}).`
+          : `Saved Autorole (${cleanIds.length} role(s), ${enabled ? "Active" : "Paused"}).`
       );
     } catch {
       setError("Network error while saving Autorole.");
@@ -94,9 +108,9 @@ export function AutoroleTab({
   return (
     <div className="space-y-5">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
+        <div className="min-w-0">
           <h2 className="rl-text-primary flex items-center gap-2 text-lg font-black">
-            <UserPlus className="h-5 w-5 text-cyan-400" />
+            <UserPlus className="h-5 w-5 shrink-0 text-cyan-400" />
             Human-Only Autorole Manager
           </h2>
           <p className="rl-text-muted text-xs">
@@ -109,7 +123,7 @@ export function AutoroleTab({
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-cyan-500/20 hover:brightness-110 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-cyan-500/20 hover:brightness-110 disabled:opacity-50"
         >
           {saving ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -121,8 +135,15 @@ export function AutoroleTab({
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-400">
+        <div role="alert" className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-400">
           {error}
+        </div>
+      )}
+
+      {ghostIds.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-500">
+          {ghostIds.length} saved role{ghostIds.length === 1 ? " was" : "s were"} deleted from Discord
+          and will be dropped when you save.
         </div>
       )}
 
@@ -146,9 +167,11 @@ export function AutoroleTab({
         <button
           type="button"
           onClick={() => setEnabled((v) => !v)}
-          className={`rounded-xl border px-4 py-2 text-xs font-extrabold transition ${
+          role="switch"
+          aria-checked={enabled}
+          className={`rounded-xl border px-4 py-2.5 text-xs font-extrabold transition ${
             enabled
-              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-400"
+              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-500"
               : "rl-inset rl-text-muted"
           }`}
         >
@@ -173,7 +196,12 @@ export function AutoroleTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid max-h-[60vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
+          {visibleRoles.length === 0 && (
+            <p className="rl-text-muted col-span-full py-4 text-center text-xs">
+              No roles match “{search}”.
+            </p>
+          )}
           {visibleRoles.map((role) => {
             const active = selectedIds.includes(role.id);
             const blocked = !role.assignableByBot;

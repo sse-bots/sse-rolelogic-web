@@ -26,13 +26,60 @@ html.light {
   --rl-orbit-bg: radial-gradient(circle at 50% 54%, rgba(19, 27, 56, 0.96) 0%, rgba(9, 13, 30, 0.98) 70%, #060916 100%);
 }
 
-html,
+/* Native controls (select popups, scrollbars, date pickers) follow the theme.
+   Without this, dark-mode <select> lists render white-on-white on many browsers. */
+html.dark {
+  color-scheme: dark;
+}
+html.light {
+  color-scheme: light;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+/* overflow-x on BOTH html and body breaks position: sticky (the sticky navbar)
+   on mobile browsers, so only body clips horizontal overflow. */
 body {
   background-color: var(--rl-bg);
   color: var(--rl-text-primary);
-  min-height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+
+html {
+  background-color: var(--rl-bg);
+}
+
+select option,
+select optgroup {
+  background-color: var(--rl-bg-elevated);
+  color: var(--rl-text-primary);
+}
+
+/* iOS Safari zooms the page when an input under 16px gets focus. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Comfortable touch targets for icon-sized buttons on touch devices. */
+@media (pointer: coarse) {
+  .rl-tap {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
 }
 
 .rl-card {
@@ -159,4 +206,35 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Orbit ring sizes: small on phones so pills are not clipped by the stage,
+   original sizes from the sm breakpoint up. Pill radius = ring / 2. */
+.rl-orbit-system {
+  --ring-out: 240px;
+  --ring-mid: 180px;
+  --ring-in: 120px;
+  --sun: 56px;
+  --pill-max: 78px;
+}
+@media (min-width: 640px) {
+  .rl-orbit-system {
+    --ring-out: 330px;
+    --ring-mid: 238px;
+    --ring-in: 148px;
+    --sun: 96px;
+    --pill-max: 150px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rl-orbit-cw-slow,
+  .rl-orbit-cw-slow-counter,
+  .rl-orbit-ccw-med,
+  .rl-orbit-ccw-med-counter,
+  .rl-orbit-cw-fast,
+  .rl-orbit-cw-fast-counter,
+  .rl-core-glow {
+    animation: none !important;
+  }
 }

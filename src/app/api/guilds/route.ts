@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import {
+  SessionExpiredError,
   buildBotInviteUrl,
   fetchBotGuildIdSet,
   fetchUserManageableGuilds,
@@ -18,10 +19,19 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [rawGuilds, botGuildIds] = await Promise.all([
-    fetchUserManageableGuilds(sess),
-    fetchBotGuildIdSet(),
-  ]);
+  let rawGuilds: Awaited<ReturnType<typeof fetchUserManageableGuilds>>;
+  let botGuildIds: Set<string>;
+  try {
+    [rawGuilds, botGuildIds] = await Promise.all([
+      fetchUserManageableGuilds(sess),
+      fetchBotGuildIdSet(),
+    ]);
+  } catch (err) {
+    if (err instanceof SessionExpiredError) {
+      return NextResponse.json({ error: err.message }, { status: 401 });
+    }
+    throw err;
+  }
 
   const guildIds = rawGuilds.map((g) => g.id);
   const logicMap = new Map<string, number>();

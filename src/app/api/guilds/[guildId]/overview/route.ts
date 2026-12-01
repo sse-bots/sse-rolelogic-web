@@ -7,10 +7,10 @@ import {
   verifyGuildAccess,
 } from "@/lib/discord";
 import { getRoleLogicCollections, snowflakeToString } from "@/lib/mongodb";
+import { mapPanelDoc } from "@/lib/panels";
 import type {
   AuditOverviewDTO,
   AutoroleConfigDTO,
-  ReactionRoleOptionDTO,
   ReactionRolePanelDTO,
   RoleLogicRuleDTO,
   SyncJobDTO,
@@ -31,7 +31,7 @@ export async function GET(
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) {
-    return NextResponse.json({ error: access.error }, { status: 403 });
+    return NextResponse.json({ error: access.error }, { status: access.status });
   }
 
   const botGuilds = await fetchBotGuildIdSet();
@@ -116,42 +116,9 @@ export async function GET(
       : null,
   };
 
-  const panels: ReactionRolePanelDTO[] = panelDocs.map((p) => {
-    const msgId = String(p.message_id || "");
-    const rawOptions = Array.isArray(p.options) ? p.options : [];
-    const options: ReactionRoleOptionDTO[] = rawOptions.map(
-      (opt: Record<string, unknown>) => ({
-        role_id: snowflakeToString(opt.role_id),
-        emoji: typeof opt.emoji === "string" ? opt.emoji : "",
-        label: typeof opt.label === "string" ? opt.label : "Role",
-        description:
-          typeof opt.description === "string" ? opt.description : "",
-        group: typeof opt.group === "string" ? opt.group : "default",
-        group_mode: opt.group_mode === "exclusive" ? "exclusive" : "multi",
-        max_select: Number(opt.max_select || 25),
-      })
-    );
-    return {
-      panelId: String(p.panel_id || ""),
-      guildId: String(p.guild_id || guildId),
-      channelId: snowflakeToString(p.channel_id),
-      messageId: msgId,
-      pendingSync: msgId.startsWith("pending"),
-      title: String(p.title || "Choose your roles"),
-      description: String(p.description || ""),
-      mode:
-        p.mode === "reaction" || p.mode === "dropdown" ? p.mode : "buttons",
-      messageType: p.message_type === "plain" ? "plain" : "embed",
-      options,
-      createdBy: p.created_by ? String(p.created_by) : null,
-      createdAt: p.created_at
-        ? new Date(p.created_at as string | Date).toISOString()
-        : null,
-      updatedAt: p.updated_at
-        ? new Date(p.updated_at as string | Date).toISOString()
-        : null,
-    };
-  });
+  const panels: ReactionRolePanelDTO[] = panelDocs.map((p) =>
+    mapPanelDoc(p, guildId)
+  );
 
   const recentSyncJobs: SyncJobDTO[] = syncDocs.map((s) => ({
     id: String(s._id),

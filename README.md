@@ -6,7 +6,14 @@ Next.js 15 + TypeScript + MongoDB web dashboard for the **SSE RoleLogic** Discor
 - **Interactive Role Orbit Solar System UI:** Visualize Autoroles (inner orbit), Conditional RoleLogic `AND`/`OR` rules (middle orbit), Reaction Role panels (outer orbit), and the bot's Discord **Hierarchy Ceiling** live from your server's real roles and colours.
 - **Conditional RoleLogic Studio:** Create, edit, pause/resume, delete, dry-run simulate, and reconcile `AND`/`OR` role automation rules (`role_logics`).
 - **Autorole Manager:** Configure instant new-member role assignment with hierarchy safety checks (`rolelogic_autoroles`).
-- **Reaction Roles Panel Builder:** Visual studio for **Buttons**, **Dropdowns**, and **Emoji Reactions** panels with **Embed / Plain** live Discord preview and multi-group (`exclusive` / `multi`) controls (`reaction_role_panels`).
+- **Reaction Roles Panels:** the **Reaction Panels** tab lists your panels (with live sync status, retry, duplicate, delete). Creating and editing happen on their own pages:
+  - `/dashboard/<server>/panels/new` — create a panel
+  - `/dashboard/<server>/panels/<panelId>/edit` — edit a panel
+  The form adapts to the panel type, exactly like the bot's `/reactionroles` commands:
+  - **Emoji reactions** → only an **emoji** and a **role** per entry (max 20, Discord's reaction limit)
+  - **Buttons** → role, button text, optional emoji, plus selection groups (one role / several roles)
+  - **Dropdown menus** → role, option text, optional emoji, description, and groups (each group = one menu, max 5)
+  Every panel supports Embed / Plain style and shows a live Discord preview.
 - **Safeguard & Ownership Audit:** Inspect bot-managed assignments (`rolelogic_managed_assignments`, `reaction_role_assignments`) and live bot sync jobs (`rolelogic_web_sync`).
 - **SSE Accounts SSO:** Sign in once with `sse-account.vercel.app` using `openid profile email offline_access sse:servers sse:roles`.
 

@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
+import { fetchGuildDiscordContext } from "@/lib/discord";
 import { verifyGuildAccess } from "@/lib/discord";
 import {
   enqueueBotSyncJob,
   getRoleLogicCollections,
   snowflakeToLong,
+  snowflakeToString,
 } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
@@ -41,6 +43,26 @@ const patchLogicSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+function validateLogicRoles(
+  targetRoleId: string,
+  conditionRoleIds: string[],
+  roles: Awaited<ReturnType<typeof fetchGuildDiscordContext>>["roles"]
+): string | null {
+  if (conditionRoleIds.includes(targetRoleId)) {
+    return "Target role cannot also be one of the condition roles.";
+  }
+  const roleMap = new Map(roles.map((role) => [role.id, role]));
+  const targetRole = roleMap.get(targetRoleId);
+  if (!targetRole) return "The target role no longer exists in this server.";
+  if (!targetRole.assignableByBot) {
+    return `@${targetRole.name} cannot be assigned by the bot. Check managed roles and the bot's highest role.`;
+  }
+  for (const id of conditionRoleIds) {
+    if (!roleMap.has(id)) return "One of the condition roles no longer exists in this server.";
+  }
+  return null;
+}
+
 export async function POST(
   req: Request,
   context: { params: Promise<{ guildId: string }> }
@@ -49,7 +71,7 @@ export async function POST(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const body = await req.json().catch(() => null);
   const parsed = createLogicSchema.safeParse(body);
@@ -62,12 +84,15 @@ export async function POST(
 
   const d = parsed.data;
   const uniqueConditions = Array.from(new Set(d.conditionRoleIds));
-  if (uniqueConditions.includes(d.targetRoleId)) {
-    return NextResponse.json(
-      { error: "Target role cannot also be one of the condition roles." },
-      { status: 400 }
-    );
+  const discordCtx = await fetchGuildDiscordContext(guildId);
+  if (discordCtx.roles.length === 0) {
+    return NextResponse.json({ error: "Couldn't read this server's roles from Discord. Check the bot is in the server and try again." }, { status: 502 });
   }
+  if (!discordCtx.botCheck.hasManageRoles || !discordCtx.botCheck.botTopRoleId) {
+    return NextResponse.json({ error: "The bot needs Manage Roles and a valid role position in this server." }, { status: 400 });
+  }
+  const roleError = validateLogicRoles(d.targetRoleId, uniqueConditions, discordCtx.roles);
+  if (roleError) return NextResponse.json({ error: roleError }, { status: 400 });
 
   const nameKey = d.name.trim().toLowerCase();
   const { logics } = await getRoleLogicCollections();
@@ -85,7 +110,7 @@ export async function POST(
     .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0))
     .map(snowflakeToLong);
 
-  await logics.insertOne({
+  const newLogic = {
     _id: id as unknown as never,
     guild_id: guildId,
     name: d.name.trim(),
@@ -97,14 +122,15 @@ export async function POST(
     created_by: sess.user.discordId || sess.user.sub,
     created_at: now,
     updated_at: now,
-  });
-
-  const jobId = await enqueueBotSyncJob({
-    guildId,
-    action: "reconcile_guild",
-    requestedBy: sess.user.discordId || sess.user.sub,
-  });
-
+  };
+  await logics.insertOne(newLogic);
+  let jobId: string;
+  try {
+    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+  } catch (error) {
+    await logics.deleteOne({ _id: id as unknown as never, guild_id: guildId });
+    throw error;
+  }
   return NextResponse.json({ ok: true, id, syncJobId: jobId }, { status: 201 });
 }
 
@@ -116,7 +142,7 @@ export async function PATCH(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const body = await req.json().catch(() => null);
   const parsed = patchLogicSchema.safeParse(body);
@@ -157,22 +183,24 @@ export async function PATCH(
     updates.name_key = nextKey;
   }
 
-  const targetId = d.targetRoleId;
+  const targetId = d.targetRoleId ?? snowflakeToString(existing.target_role_id);
   const condIds = d.conditionRoleIds
     ? Array.from(new Set(d.conditionRoleIds))
-    : undefined;
-
-  if (targetId && condIds && condIds.includes(targetId)) {
-    return NextResponse.json(
-      { error: "Target role cannot also be a condition role." },
-      { status: 400 }
-    );
+    : (Array.isArray(existing.condition_role_ids) ? existing.condition_role_ids.map(snowflakeToString) : []);
+  const discordCtx = await fetchGuildDiscordContext(guildId);
+  if (discordCtx.roles.length === 0) {
+    return NextResponse.json({ error: "Couldn't read this server's roles from Discord. Try again in a moment." }, { status: 502 });
   }
+  if (!discordCtx.botCheck.hasManageRoles || !discordCtx.botCheck.botTopRoleId) {
+    return NextResponse.json({ error: "The bot needs Manage Roles and a valid role position in this server." }, { status: 400 });
+  }
+  const roleError = validateLogicRoles(targetId, condIds, discordCtx.roles);
+  if (roleError) return NextResponse.json({ error: roleError }, { status: 400 });
 
-  if (targetId) {
+  if (d.targetRoleId) {
     updates.target_role_id = snowflakeToLong(targetId);
   }
-  if (condIds) {
+  if (d.conditionRoleIds !== undefined) {
     updates.condition_role_ids = condIds
       .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0))
       .map(snowflakeToLong);
@@ -185,12 +213,13 @@ export async function PATCH(
     { $set: updates }
   );
 
-  const jobId = await enqueueBotSyncJob({
-    guildId,
-    action: "reconcile_guild",
-    requestedBy: sess.user.discordId || sess.user.sub,
-  });
-
+  let jobId: string;
+  try {
+    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+  } catch (error) {
+    await logics.replaceOne({ _id: d.id as unknown as never, guild_id: guildId }, existing);
+    throw error;
+  }
   return NextResponse.json({ ok: true, syncJobId: jobId });
 }
 
@@ -202,7 +231,7 @@ export async function DELETE(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const { searchParams } = new URL(req.url);
   const id = (searchParams.get("id") || "").trim();
@@ -211,13 +240,14 @@ export async function DELETE(
   }
 
   const { logics } = await getRoleLogicCollections();
-  await logics.deleteOne({ _id: id as unknown as never, guild_id: guildId });
-
-  const jobId = await enqueueBotSyncJob({
-    guildId,
-    action: "reconcile_guild",
-    requestedBy: sess.user.discordId || sess.user.sub,
-  });
-
+  const removed = await logics.findOneAndDelete({ _id: id as unknown as never, guild_id: guildId });
+  if (!removed) return NextResponse.json({ error: "Logic rule not found." }, { status: 404 });
+  let jobId: string;
+  try {
+    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+  } catch (error) {
+    await logics.insertOne(removed);
+    throw error;
+  }
   return NextResponse.json({ ok: true, syncJobId: jobId });
 }
