@@ -20,7 +20,7 @@ export async function GET(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const { webSync } = await getRoleLogicCollections();
   const docs = await webSync
@@ -58,7 +58,7 @@ export async function POST(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const body = await req.json().catch(() => ({}));
   const parsed = triggerSchema.safeParse(body);

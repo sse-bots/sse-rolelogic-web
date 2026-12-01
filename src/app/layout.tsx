@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { TopNavbar } from "@/components/TopNavbar";
@@ -9,6 +9,12 @@ export const metadata: Metadata = {
     "Manage Discord Conditional RoleLogic (AND/OR), Autoroles, and persistent Reaction Role panels with a live Role Orbit hierarchy visualizer.",
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#060a18",
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -16,7 +22,16 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="min-h-screen antialiased">
+      <head>
+        {/* Apply the saved theme before first paint so light-mode users don't see a dark flash. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'try{if(localStorage.getItem("sse_rolelogic_theme")==="light"){var c=document.documentElement.classList;c.remove("dark");c.add("light")}}catch(e){}',
+          }}
+        />
+      </head>
+      <body className="antialiased">
         <ThemeProvider>
           <TopNavbar />
           <div className="mx-auto w-full max-w-7xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">

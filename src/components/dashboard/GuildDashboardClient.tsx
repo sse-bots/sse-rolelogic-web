@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -40,6 +40,10 @@ import type {
 } from "@/lib/types";
 
 type TabId = "overview" | "logics" | "autorole" | "panels" | "audit";
+const TAB_IDS: TabId[] = ["overview", "logics", "autorole", "panels", "audit"];
+
+/** Sync jobs older than this that are still pending/processing are treated as stalled. */
+const STALL_MS = 90_000;
 
 interface OverviewResponse {
   botInstalled: boolean;
@@ -56,26 +60,62 @@ interface OverviewResponse {
 
 export function GuildDashboardClient({ guildId }: { guildId: string }) {
   const router = useRouter();
-  const [tab, setTab] = useState<TabId>("overview");
+  const searchParams = useSearchParams();
+  const initialTab = searchParams.get("tab");
+  const [tab, setTabState] = useState<TabId>(
+    TAB_IDS.includes(initialTab as TabId) ? (initialTab as TabId) : "overview"
+  );
+
+  // Keep the tab in the URL so refresh / back / sharing keep the same view.
+  const setTab = useCallback((next: TabId) => {
+    setTabState(next);
+    const url = new URL(window.location.href);
+    if (next === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url.toString());
+  }, []);
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [allGuilds, setAllGuilds] = useState<DiscordGuildSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; kind: "ok" | "error" } | null>(null);
+  const toastTimer = useRef<number | null>(null);
   const [reconciling, setReconciling] = useState(false);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherRef = useRef<HTMLDivElement>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 4000);
+  const showToast = useCallback((msg: string, kind: "ok" | "error" = "ok") => {
+    setToast({ msg, kind });
+    // Clear any earlier timer so a new toast is never dismissed early.
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), kind === "error" ? 7000 : 4500);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    },
+    []
+  );
+
+  // Message left by the Create/Edit panel pages before redirecting back here.
+  useEffect(() => {
+    try {
+      const flash = sessionStorage.getItem("rl_flash");
+      if (flash) {
+        sessionStorage.removeItem("rl_flash");
+        showToast(flash);
+      }
+    } catch {
+      /* sessionStorage unavailable */
+    }
+  }, [showToast]);
 
   const loadOverview = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
-      setError(null);
+      if (!silent) setError(null);
       try {
         const res = await fetch(`/api/guilds/${guildId}/overview`, {
           cache: "no-store",
@@ -85,19 +125,22 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
           router.push(`/sign-in?next=/dashboard/${guildId}`);
           return;
         }
-        const j = await res.json();
+        const j = await res.json().catch(() => ({}));
         if (!res.ok) {
-          setError(j.error || "Could not load server dashboard.");
+          // A failed background refresh must never replace a working dashboard.
+          if (silent) showToast(j.error || "Couldn't refresh live data.", "error");
+          else setError(j.error || "Could not load server dashboard.");
           return;
         }
         setData(j);
       } catch {
-        setError("Network error while loading server overview.");
+        if (silent) showToast("Network error while refreshing.", "error");
+        else setError("Network error while loading server overview.");
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [guildId, router]
+    [guildId, router, showToast]
   );
 
   useEffect(() => {
@@ -113,9 +156,13 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
   }, [loadOverview]);
 
   // Poll every 4s while there are pending/processing bot sync jobs
+  // Only recent jobs count: if the bot is offline an old "pending" job must not
+  // keep the page polling and showing "Syncing" forever.
   const hasPendingSync = Boolean(
     data?.audit?.recentSyncJobs.some(
-      (j) => j.status === "pending" || j.status === "processing"
+      (j) =>
+        (j.status === "pending" || j.status === "processing") &&
+        Date.now() - new Date(j.createdAt).getTime() < STALL_MS
     )
   );
 
@@ -144,10 +191,13 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
     };
   }, []);
 
-  async function handleChanged(msg: string) {
-    showToast(msg);
-    await loadOverview(true);
-  }
+  const handleChanged = useCallback(
+    async (msg: string) => {
+      showToast(msg);
+      await loadOverview(true);
+    },
+    [showToast, loadOverview]
+  );
 
   async function handleTriggerReconcile() {
     setReconciling(true);
@@ -159,9 +209,14 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
         body: JSON.stringify({ action: "reconcile_guild" }),
       });
       if (res.ok) {
-        showToast("Reconciliation job queued! Bot will scan server members shortly.");
+        showToast("Reconciliation queued — the bot will scan members shortly.");
         await loadOverview(true);
+      } else {
+        const j = await res.json().catch(() => ({}));
+        showToast(j.error || "Could not queue reconciliation.", "error");
       }
+    } catch {
+      showToast("Network error — reconciliation was not queued.", "error");
     } finally {
       setReconciling(false);
     }
@@ -335,13 +390,16 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
   return (
     <div className="space-y-5">
       {/* Guild Switcher + Tabs Bar */}
-      <div className="rl-card flex flex-col justify-between gap-3 rounded-3xl p-3 sm:flex-row sm:items-center sm:px-4">
+      <div className="rl-card relative z-30 flex flex-col gap-3 rounded-3xl p-3 lg:flex-row lg:items-center lg:justify-between lg:px-4">
+        <div className="flex min-w-0 items-center justify-between gap-2 lg:justify-start">
         {/* Custom Click-Outside Server Switcher Dropdown */}
-        <div ref={switcherRef} className="relative">
+        <div ref={switcherRef} className="relative min-w-0">
           <button
             type="button"
             onClick={() => setSwitcherOpen((v) => !v)}
-            className="rl-inset flex items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition hover:border-indigo-500/60"
+            aria-haspopup="listbox"
+            aria-expanded={switcherOpen}
+            className="rl-inset flex max-w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition hover:border-indigo-500/60"
           >
             {data?.guild.iconUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -356,7 +414,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
               </span>
             )}
             <div className="min-w-0">
-              <div className="rl-text-primary max-w-[180px] truncate text-xs font-extrabold">
+              <div className="rl-text-primary max-w-[150px] truncate text-xs font-extrabold sm:max-w-[200px]">
                 {data?.guild.name || guildId}
               </div>
               <div className="text-[10px] font-semibold text-emerald-400">
@@ -367,7 +425,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
           </button>
 
           {switcherOpen && (
-            <div className="absolute left-0 top-14 z-40 w-64 rounded-2xl border border-slate-700/80 bg-[#0b1124] p-2 shadow-2xl">
+            <div className="absolute left-0 top-14 z-40 w-[min(16rem,calc(100vw-2.5rem))] rounded-2xl border border-slate-700/80 bg-[#0b1124] p-2 shadow-2xl">
               <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Switch Discord Server
               </div>
@@ -412,8 +470,31 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
           )}
         </div>
 
+        {/* Live Sync Status Pill */}
+        <div className="flex shrink-0 items-center gap-2">
+          {hasPendingSync && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[10px] font-bold text-amber-500">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span className="hidden min-[400px]:inline">Syncing Bot...</span>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadOverview(true)}
+            title="Refresh live data"
+            aria-label="Refresh live data"
+            className="rl-inset rl-text-secondary rl-tap flex items-center justify-center rounded-xl p-2 hover:border-indigo-500/60"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        </div>
+
         {/* 5-Tab Workspace Navigation */}
-        <nav className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+        <nav
+          aria-label="Dashboard sections"
+          className="no-scrollbar -mx-1 flex min-w-0 items-center gap-1 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:flex-1 lg:justify-center lg:px-0"
+        >
           {(
             [
               { id: "overview", label: "Overview", icon: Orbit },
@@ -433,7 +514,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap transition ${
                   active
                     ? "bg-indigo-600 text-white shadow-lg shadow-indigo-600/25"
-                    : "rl-text-secondary hover:bg-slate-800/60 hover:text-white"
+                    : "rl-text-secondary hover:bg-indigo-500/10 hover:text-indigo-400"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -443,29 +524,29 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
           })}
         </nav>
 
-        {/* Live Sync Status Pill */}
-        <div className="flex shrink-0 items-center gap-2">
-          {hasPendingSync && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[10px] font-bold text-amber-300">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Syncing Bot...
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => void loadOverview(true)}
-            title="Refresh live data"
-            className="rl-inset rl-text-secondary rounded-xl p-2 hover:border-indigo-500/60 hover:text-white"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-        </div>
       </div>
 
       {toast && (
-        <div className="flex items-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          {toast}
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-3 z-[60] flex justify-center sm:inset-x-auto sm:right-6"
+          style={{ bottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
+        >
+          <div
+            className={`pointer-events-auto flex max-w-md items-start gap-2 rounded-2xl border px-4 py-3 text-xs font-bold shadow-2xl backdrop-blur ${
+              toast.kind === "error"
+                ? "border-rose-500/50 bg-rose-950/90 text-rose-200"
+                : "border-emerald-500/50 bg-emerald-950/90 text-emerald-200"
+            }`}
+          >
+            {toast.kind === "error" ? (
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <span className="min-w-0 break-words">{toast.msg}</span>
+          </div>
         </div>
       )}
 
@@ -479,7 +560,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
             className="rl-card flex flex-col justify-between rounded-3xl border-violet-500/25 p-4 text-left transition hover:border-violet-400/70"
           >
             <GitBranch className="h-4 w-4 text-violet-400" />
-            <div className="mt-3 text-2xl font-black text-white sm:text-3xl">
+            <div className="rl-text-primary mt-3 text-2xl font-black sm:text-3xl">
               {activeLogicsCount}
             </div>
             <div className="rl-text-muted text-[10px] font-extrabold uppercase tracking-wider">
@@ -493,7 +574,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
             className="rl-card flex flex-col justify-between rounded-3xl border-cyan-500/25 p-4 text-left transition hover:border-cyan-400/70"
           >
             <UserPlus className="h-4 w-4 text-cyan-400" />
-            <div className="mt-3 text-2xl font-black text-cyan-300 sm:text-3xl">
+            <div className="mt-3 text-2xl font-black text-cyan-500 sm:text-3xl">
               {activeAutorolesCount}
             </div>
             <div className="rl-text-muted text-[10px] font-extrabold uppercase tracking-wider">
@@ -507,7 +588,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
             className="rl-card flex flex-col justify-between rounded-3xl border-emerald-500/25 p-4 text-left transition hover:border-emerald-400/70"
           >
             <Layers className="h-4 w-4 text-emerald-400" />
-            <div className="mt-3 text-2xl font-black text-emerald-300 sm:text-3xl">
+            <div className="mt-3 text-2xl font-black text-emerald-500 sm:text-3xl">
               {panels.length}
             </div>
             <div className="rl-text-muted text-[10px] font-extrabold uppercase tracking-wider">
@@ -521,7 +602,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
             className="rl-card flex flex-col justify-between rounded-3xl border-indigo-500/25 p-4 text-left transition hover:border-indigo-400/70"
           >
             <Users className="h-4 w-4 text-indigo-400" />
-            <div className="mt-3 text-2xl font-black text-indigo-300 sm:text-3xl">
+            <div className="mt-3 text-2xl font-black text-indigo-400 sm:text-3xl">
               {totalTracked}
             </div>
             <div className="rl-text-muted text-[10px] font-extrabold uppercase tracking-wider">
@@ -571,7 +652,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
                   </div>
 
                   {logics.length === 0 ? (
-                    <div className="rl-inset rounded-2xl p-4 text-center text-xs text-slate-400">
+                    <div className="rl-inset rounded-2xl p-4 text-center text-xs rl-text-muted">
                       No rules yet. Click <strong>Logic Studio</strong> to add
                       your first AND/OR role rule.
                     </div>
@@ -673,7 +754,9 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
               roles={roles}
               channels={channels}
               panels={panels}
+              syncJobs={audit.recentSyncJobs}
               onChanged={handleChanged}
+              onError={(m) => showToast(m, "error")}
             />
           )}
 

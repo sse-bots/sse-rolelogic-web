@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { GuildDashboardClient } from "@/components/dashboard/GuildDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -8,5 +9,11 @@ export default async function GuildDashboardPage({
   params: Promise<{ guildId: string }>;
 }) {
   const { guildId } = await params;
-  return <GuildDashboardClient guildId={guildId} />;
+  return (
+    <Suspense
+      fallback={<div className="rl-card h-16 animate-pulse rounded-2xl" aria-label="Loading" />}
+    >
+      <GuildDashboardClient guildId={guildId} />
+    </Suspense>
+  );
 }

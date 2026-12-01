@@ -10,6 +10,7 @@ import {
   getCookieSecurityOptions,
   getOAuthClientId,
   getOAuthClientSecret,
+  sanitizeNextPath,
   type StoredRoleLogicSession,
 } from "@/lib/auth";
 
@@ -152,12 +153,7 @@ export async function GET(req: Request) {
     expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 30,
   };
 
-  const target =
-    saved.nextPath &&
-    saved.nextPath.startsWith("/") &&
-    !saved.nextPath.startsWith("//")
-      ? saved.nextPath
-      : "/dashboard";
+  const target = sanitizeNextPath(saved.nextPath);
 
   const res = NextResponse.redirect(new URL(target, appBase));
   res.cookies.delete(OAUTH_STATE_COOKIE);

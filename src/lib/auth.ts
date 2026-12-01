@@ -29,6 +29,20 @@ function normalizeUrl(raw?: string | null): string {
   return /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
 }
 
+/**
+ * Only allow same-site relative paths. Rejects `//host`, `/\\host` (browsers
+ * treat backslash as a slash) and control characters.
+ */
+export function sanitizeNextPath(
+  raw: string | null | undefined,
+  fallback = "/dashboard"
+): string {
+  if (!raw) return fallback;
+  if (!raw.startsWith("/") || raw.startsWith("//")) return fallback;
+  if (raw.includes("\\") || /[\u0000-\u001f]/.test(raw)) return fallback;
+  return raw;
+}
+
 export function getAccountsBaseUrl(): string {
   return (
     normalizeUrl(process.env.SSE_ISSUER_URL) ||

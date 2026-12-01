@@ -8,6 +8,7 @@ import {
   getAppBaseUrl,
   getCookieSecurityOptions,
   getOAuthClientId,
+  sanitizeNextPath,
 } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -15,11 +16,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const rawNext = searchParams.get("next") || "/dashboard";
-  const nextPath =
-    rawNext.startsWith("/") && !rawNext.startsWith("//")
-      ? rawNext
-      : "/dashboard";
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
 
   const clientId = getOAuthClientId();
   if (!clientId) {

@@ -81,11 +81,20 @@ export interface RawSseGuild {
   permissions?: string;
 }
 
+/** Thrown when SSE Accounts rejects the stored access token (expired/revoked). */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Your SSE session expired. Please sign in again.");
+    this.name = "SessionExpiredError";
+  }
+}
+
 export async function fetchUserManageableGuilds(
   session: StoredRoleLogicSession
 ): Promise<RawSseGuild[]> {
+  let res: Response;
   try {
-    const res = await fetch(`${getAccountsBaseUrl()}/api/sso/discord/guilds`, {
+    res = await fetch(`${getAccountsBaseUrl()}/api/sso/discord/guilds`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${session.accessToken}`,
@@ -93,7 +102,13 @@ export async function fetchUserManageableGuilds(
       },
       cache: "no-store",
     });
-    if (!res.ok) return [];
+  } catch {
+    return [];
+  }
+  // A dead token used to look exactly like "you have no permissions".
+  if (res.status === 401) throw new SessionExpiredError();
+  if (!res.ok) return [];
+  try {
     const data = (await res.json()) as { guilds?: RawSseGuild[] };
     const list = Array.isArray(data.guilds) ? data.guilds : [];
     return list.filter(canUserManageGuild);
@@ -274,11 +289,22 @@ export async function fetchGuildDiscordContext(guildId: string): Promise<{
 export async function verifyGuildAccess(
   session: StoredRoleLogicSession,
   guildId: string
-): Promise<{ ok: true; guildName: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; guildName: string }
+  | { ok: false; error: string; status: 400 | 401 | 403 }
+> {
   if (!/^\d{15,22}$/.test(guildId)) {
-    return { ok: false, error: "Invalid Discord server ID." };
+    return { ok: false, error: "Invalid Discord server ID.", status: 400 };
   }
-  const guilds = await fetchUserManageableGuilds(session);
+  let guilds: RawSseGuild[];
+  try {
+    guilds = await fetchUserManageableGuilds(session);
+  } catch (err) {
+    if (err instanceof SessionExpiredError) {
+      return { ok: false, error: err.message, status: 401 };
+    }
+    throw err;
+  }
   const found = guilds.find((g) => g.id === guildId);
   if (!found) {
     // Allow SSE Admins/Heads if bot is present in that guild
@@ -295,6 +321,7 @@ export async function verifyGuildAccess(
     return {
       ok: false,
       error: "You need Administrator or Manage Roles permission in this server.",
+      status: 403,
     };
   }
   return { ok: true, guildName: found.name };

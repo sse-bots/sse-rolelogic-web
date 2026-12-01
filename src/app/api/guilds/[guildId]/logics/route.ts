@@ -49,7 +49,7 @@ export async function POST(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const body = await req.json().catch(() => null);
   const parsed = createLogicSchema.safeParse(body);
@@ -116,7 +116,7 @@ export async function PATCH(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const body = await req.json().catch(() => null);
   const parsed = patchLogicSchema.safeParse(body);
@@ -202,7 +202,7 @@ export async function DELETE(
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: 403 });
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
 
   const { searchParams } = new URL(req.url);
   const id = (searchParams.get("id") || "").trim();
