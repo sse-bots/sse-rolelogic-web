@@ -80,9 +80,10 @@ export function getOAuthClientSecret(): string {
 function getSessionSecret(): Buffer {
   const raw =
     (process.env.SESSION_SECRET || "").trim() ||
-    (process.env.BETTER_AUTH_SECRET || "").trim() ||
-    getOAuthClientSecret() ||
-    "dev-rolelogic-session-secret";
+    (process.env.BETTER_AUTH_SECRET || "").trim();
+  if (!raw || raw.length < 32 || /^(CHANGE_ME|GENERATE_|REPLACE_)/i.test(raw)) {
+    throw new Error("SESSION_SECRET must be a real, randomly generated secret with at least 32 characters.");
+  }
   return crypto.createHash("sha256").update(raw, "utf8").digest();
 }
 
@@ -134,12 +135,76 @@ export function getCookieSecurityOptions(maxAgeSeconds: number) {
   };
 }
 
+async function refreshSessionToken(
+  session: StoredRoleLogicSession
+): Promise<StoredRoleLogicSession | null> {
+  if (!session.refreshToken) return null;
+  const clientId = getOAuthClientId();
+  if (!clientId) return null;
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: session.refreshToken,
+    client_id: clientId,
+  });
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Accept: "application/json",
+  };
+  const secret = getOAuthClientSecret();
+  if (secret) {
+    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`;
+  }
+  try {
+    const response = await fetch(`${getAccountsBaseUrl()}/api/auth/oauth2/token`, {
+      method: "POST",
+      headers,
+      body: body.toString(),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) return null;
+    return {
+      ...session,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || session.refreshToken,
+      expiresAt: Date.now() + Math.max(60, Number(data.expires_in) || 3600) * 1000,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getSession(): Promise<StoredRoleLogicSession | null> {
   const jar = await cookies();
   const raw = jar.get(SESSION_COOKIE)?.value;
   if (!raw) return null;
-  const parsed = decryptCookiePayload<StoredRoleLogicSession>(raw);
-  if (!parsed?.user?.sub || !parsed.accessToken) return null;
-  if (parsed.expiresAt && Date.now() > parsed.expiresAt) return null;
-  return parsed;
+  let session = decryptCookiePayload<StoredRoleLogicSession>(raw);
+  if (!session?.user?.sub || !session.accessToken) return null;
+
+  // Refresh shortly before expiry so API requests do not fail mid-session.
+  if (session.expiresAt && session.expiresAt <= Date.now() + 60_000) {
+    const refreshed = await refreshSessionToken(session);
+    if (!refreshed) {
+      if (session.expiresAt <= Date.now()) return null;
+      return session; // Keep a still-valid token during a temporary Accounts outage.
+    }
+    session = refreshed;
+    try {
+      jar.set(
+        SESSION_COOKIE,
+        encryptCookiePayload(session),
+        getCookieSecurityOptions(session.refreshToken ? 60 * 60 * 24 * 30 : Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000)))
+      );
+    } catch {
+      // Server Components cannot write cookies. The refreshed token remains valid
+      // for this request; Route Handler calls persist it for subsequent requests.
+    }
+  }
+  if (session.expiresAt && Date.now() >= session.expiresAt) return null;
+  return session;
 }

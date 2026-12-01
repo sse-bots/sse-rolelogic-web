@@ -14,7 +14,6 @@ import {
   optionSchema,
   validatePanel,
 } from "@/lib/panels";
-import { PLAIN_DESCRIPTION_LIMIT } from "@/lib/panel-rules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -115,6 +114,9 @@ export async function POST(req: Request, context: Ctx) {
   if (ctx.roles.length === 0) {
     return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
   }
+  if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) {
+    return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
+  }
   if (!channelIsUsable(d.channelId, ctx.channels)) {
     return fail("That channel isn't a text channel in this server.", 400);
   }
@@ -149,13 +151,19 @@ export async function POST(req: Request, context: Ctx) {
     updated_at: now,
   });
 
-  const syncJobId = await enqueueBotSyncJob({
-    guildId,
-    action: "panel_create",
-    panelId,
-    channelId: d.channelId,
-    requestedBy: sess.user.discordId || sess.user.sub,
-  });
+  let syncJobId: string;
+  try {
+    syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: "panel_create",
+      panelId,
+      channelId: d.channelId,
+      requestedBy: sess.user.discordId || sess.user.sub,
+    });
+  } catch (error) {
+    await panels.deleteOne({ guild_id: guildId, panel_id: panelId });
+    throw error;
+  }
 
   return NextResponse.json({ ok: true, panelId, syncJobId }, { status: 201, headers: NO_STORE });
 }
@@ -183,32 +191,32 @@ export async function PATCH(req: Request, context: Ctx) {
   if (d.action === "duplicate") {
     const ctx = await fetchGuildDiscordContext(guildId);
     const targetCh = d.targetChannelId || String(existing.channel_id);
-    if (ctx.channels.length > 0 && !channelIsUsable(targetCh, ctx.channels)) {
-      return fail("That channel isn't a text channel in this server.", 400);
-    }
+    if (!ctx.roles.length) return fail("Couldn't read this server's roles from Discord.", 502);
+    if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
+    if (!channelIsUsable(targetCh, ctx.channels)) return fail("That channel isn't a text channel in this server.", 400);
+    const mode = existing.mode === "reaction" || existing.mode === "dropdown" ? existing.mode : "buttons";
+    const messageType = existing.message_type === "plain" ? "plain" : "embed";
+    const rawOptions = Array.isArray(existing.options) ? existing.options : [];
+    const parsedOptions = z.array(optionSchema).safeParse(rawOptions);
+    if (!parsedOptions.success) return fail("The saved panel options are invalid. Edit the original panel before duplicating it.", 400);
+    const title = `${String(existing.title || "Panel").slice(0, 240)} (Copy)`;
+    const description = String(existing.description || "");
+    const checked = validatePanel({ mode, messageType, title, description, options: parsedOptions.data,
+      roles: ctx.roles, botTopRoleName: ctx.botCheck.botTopRoleName });
+    if (!checked.ok) return fail(checked.error, 400);
     const newPanelId = crypto.randomBytes(6).toString("hex");
     const now = new Date();
-    await panels.insertOne({
-      panel_id: newPanelId,
-      guild_id: guildId,
-      channel_id: targetCh,
-      message_id: `pending_${newPanelId}`,
-      title: `${String(existing.title || "Panel").slice(0, 240)} (Copy)`,
-      description: String(existing.description || ""),
-      mode: existing.mode || "buttons",
-      message_type: existing.message_type || "embed",
-      options: Array.isArray(existing.options) ? existing.options : [],
-      created_by: requestedBy,
-      created_at: now,
-      updated_at: now,
-    });
-    const syncJobId = await enqueueBotSyncJob({
-      guildId,
-      action: "panel_create",
-      panelId: newPanelId,
-      channelId: targetCh,
-      requestedBy,
-    });
+    await panels.insertOne({ panel_id: newPanelId, guild_id: guildId, channel_id: targetCh,
+      message_id: `pending_${newPanelId}`, title, description, mode, message_type: messageType,
+      options: checked.value, created_by: requestedBy, created_at: now, updated_at: now });
+    let syncJobId: string;
+    try {
+      syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_create", panelId: newPanelId,
+        channelId: targetCh, requestedBy });
+    } catch (error) {
+      await panels.deleteOne({ guild_id: guildId, panel_id: newPanelId });
+      throw error;
+    }
     return NextResponse.json({ ok: true, panelId: newPanelId, syncJobId }, { headers: NO_STORE });
   }
 
@@ -226,42 +234,37 @@ export async function PATCH(req: Request, context: Ctx) {
   if (d.description !== undefined) updates.description = d.description;
   if (d.messageType !== undefined) updates.message_type = d.messageType;
 
-  // Re-validate whenever anything that affects the rendered message changes.
-  if (d.options !== undefined) {
-    const ctx = await fetchGuildDiscordContext(guildId);
-    if (ctx.roles.length === 0) {
-      return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
-    }
-    const checked = validatePanel({
-      mode,
-      messageType: nextMessageType,
-      title: nextTitle,
-      description: nextDescription,
-      options: d.options,
-      roles: ctx.roles,
-      botTopRoleName: ctx.botCheck.botTopRoleName,
-    });
-    if (!checked.ok) return fail(checked.error, 400);
-    updates.options = checked.value;
-  } else if (
-    nextMessageType === "plain" &&
-    nextDescription.length > PLAIN_DESCRIPTION_LIMIT
-  ) {
-    return fail(
-      `Plain messages show only the first ${PLAIN_DESCRIPTION_LIMIT} characters of the description.`,
-      400
-    );
-  }
+  // Validate the complete effective panel whenever any rendered field changes.
+  const optionsParsed = d.options !== undefined
+    ? z.array(optionSchema).safeParse(d.options)
+    : z.array(optionSchema).safeParse(Array.isArray(existing.options) ? existing.options : []);
+  if (!optionsParsed.success) return fail("Saved panel options are invalid. Rebuild the panel options before saving.", 400);
+
+  const ctx = await fetchGuildDiscordContext(guildId);
+  if (!ctx.roles.length) return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
+  if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
+  const checked = validatePanel({ mode, messageType: nextMessageType, title: nextTitle,
+    description: nextDescription, options: optionsParsed.data, roles: ctx.roles,
+    botTopRoleName: ctx.botCheck.botTopRoleName });
+  if (!checked.ok) return fail(checked.error, 400);
+  updates.options = checked.value;
 
   await panels.updateOne({ guild_id: guildId, panel_id: d.panelId }, { $set: updates });
 
-  const syncJobId = await enqueueBotSyncJob({
-    guildId,
-    action: "panel_refresh",
-    panelId: d.panelId,
-    channelId: String(existing.channel_id || ""),
-    requestedBy,
-  });
+  let syncJobId: string;
+  try {
+    syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_refresh", panelId: d.panelId,
+      channelId: String(existing.channel_id || ""), requestedBy });
+  } catch (error) {
+    const rollback: Record<string, unknown> = {};
+    for (const key of Object.keys(updates)) {
+      if (key === "updated_at") continue;
+      rollback[key] = existing[key] ?? null;
+    }
+    rollback.updated_at = existing.updated_at || new Date();
+    await panels.updateOne({ guild_id: guildId, panel_id: d.panelId }, { $set: rollback });
+    throw error;
+  }
 
   return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });
 }
@@ -277,23 +280,22 @@ export async function DELETE(req: Request, context: Ctx) {
   if (!panelId) return fail("panelId is required.", 400);
 
   const { panels, panelAssignments } = await getRoleLogicCollections();
-  const removed = await panels.findOneAndDelete({
-    guild_id: guildId,
-    panel_id: panelId,
-  });
+  const removed = await panels.findOneAndDelete({ guild_id: guildId, panel_id: panelId });
   if (!removed) return fail("Panel not found (it may already be deleted).", 404);
+  const assignments = await panelAssignments.find({ guild_id: guildId, panel_id: panelId }).toArray();
   await panelAssignments.deleteMany({ guild_id: guildId, panel_id: panelId });
 
   let syncJobId: string | null = null;
-  if (removed.message_id && !String(removed.message_id).startsWith("pending")) {
-    syncJobId = await enqueueBotSyncJob({
-      guildId,
-      action: "panel_delete",
-      panelId,
-      channelId: String(removed.channel_id || ""),
-      messageId: String(removed.message_id || ""),
-      requestedBy: sess.user.discordId || sess.user.sub,
-    });
+  try {
+    if (removed.message_id && /^\d{15,22}$/.test(String(removed.message_id))) {
+      syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_delete", panelId,
+        channelId: String(removed.channel_id || ""), messageId: String(removed.message_id || ""),
+        requestedBy: sess.user.discordId || sess.user.sub });
+    }
+  } catch (error) {
+    await panels.insertOne(removed);
+    if (assignments.length) await panelAssignments.insertMany(assignments);
+    throw error;
   }
 
   return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });

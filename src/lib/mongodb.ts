@@ -3,16 +3,16 @@ import {
   type MongoClientOptions,
   type Db,
   type Document,
+  type Collection,
   Long,
 } from "mongodb";
 import { attachDatabasePool } from "@vercel/functions";
 
 const uri = (process.env.MONGODB_URI || "mongodb://127.0.0.1:27017").trim();
-const dbName = (
-  process.env.MONGODB_DB_NAME ||
-  process.env.DATABASE ||
-  "sse_rolelogic"
-).trim();
+const dbName =
+  (process.env.MONGODB_DB_NAME || "").trim() ||
+  (process.env.DATABASE || "").trim() ||
+  "sse_rolelogic";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -100,25 +100,42 @@ export async function getRoleLogicCollections() {
 
 let syncIndexReady: Promise<void> | null = null;
 
+async function ensureWebSyncIndexes(webSync: Collection<Document>) {
+  if (!syncIndexReady) {
+    syncIndexReady = (async () => {
+      // Older releases installed a 24-hour TTL index that could delete pending jobs.
+      try {
+        await webSync.dropIndex("rolelogic_web_sync_ttl_24h");
+      } catch (error) {
+        const code = (error as { code?: number }).code;
+        if (code !== 26 && code !== 27) throw error;
+      }
+      await webSync.createIndex(
+        { status: 1, next_attempt_at: 1, created_at: 1 },
+        { name: "rolelogic_web_sync_pending_idx" }
+      );
+      await webSync.createIndex(
+        { status: 1, lease_until: 1 },
+        { name: "rolelogic_web_sync_lease_idx" }
+      );
+    })().catch((error) => {
+      syncIndexReady = null;
+      throw error;
+    });
+  }
+  await syncIndexReady;
+}
+
 export async function enqueueBotSyncJob(params: {
   guildId: string;
-  action: "reconcile_guild" | "panel_create" | "panel_refresh" | "panel_delete";
+  action: "reconcile_guild" | "autorole_reconcile" | "panel_create" | "panel_refresh" | "panel_delete";
   panelId?: string | null;
   channelId?: string | null;
   messageId?: string | null;
   requestedBy: string;
 }): Promise<string> {
   const { webSync } = await getRoleLogicCollections();
-  if (!syncIndexReady) {
-    syncIndexReady = webSync
-      .createIndex(
-        { created_at: 1 },
-        { name: "rolelogic_web_sync_ttl_24h", expireAfterSeconds: 86_400 }
-      )
-      .then(() => undefined)
-      .catch(() => undefined);
-  }
-  await syncIndexReady;
+  await ensureWebSyncIndexes(webSync);
 
   const now = new Date();
   const inserted = await webSync.insertOne({
@@ -128,6 +145,8 @@ export async function enqueueBotSyncJob(params: {
     channel_id: params.channelId || null,
     message_id: params.messageId || null,
     status: "pending",
+    attempts: 0,
+    next_attempt_at: now,
     result: null,
     error: null,
     requested_by: params.requestedBy,

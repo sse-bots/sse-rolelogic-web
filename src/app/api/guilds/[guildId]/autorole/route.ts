@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { fetchGuildDiscordContext, verifyGuildAccess } from "@/lib/discord";
-import { getRoleLogicCollections, snowflakeToString } from "@/lib/mongodb";
+import { enqueueBotSyncJob, getRoleLogicCollections, snowflakeToString } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +36,7 @@ export async function PUT(
   const uniqueRoleIds = Array.from(new Set(parsed.data.roleIds));
   const { autoroles } = await getRoleLogicCollections();
   const now = new Date();
+  const previous = await autoroles.findOne({ guild_id: guildId });
 
   // Validate against the real server: roles must exist, and any role that is
   // being ADDED must be assignable by the bot (already-saved roles may stay so
@@ -47,6 +48,9 @@ export async function PUT(
         { error: "Couldn't read this server's roles from Discord. Try again in a moment." },
         { status: 502 }
       );
+    }
+    if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) {
+      return NextResponse.json({ error: "The bot needs Manage Roles and a valid role position in this server." }, { status: 400 });
     }
     const roleMap = new Map(ctx.roles.map((r) => [r.id, r]));
     const current = await autoroles.findOne({ guild_id: guildId });
@@ -74,9 +78,17 @@ export async function PUT(
 
   if (uniqueRoleIds.length === 0) {
     await autoroles.deleteOne({ guild_id: guildId });
+    let syncJobId: string;
+    try {
+      syncJobId = await enqueueBotSyncJob({ guildId, action: "autorole_reconcile", requestedBy: sess.user.discordId || sess.user.sub });
+    } catch (error) {
+      if (previous) await autoroles.replaceOne({ guild_id: guildId }, previous, { upsert: true });
+      throw error;
+    }
     return NextResponse.json({
       ok: true,
       autorole: { guildId, enabled: false, roleIds: [], updatedAt: now.toISOString() },
+      syncJobId,
     });
   }
 
@@ -93,8 +105,17 @@ export async function PUT(
     { upsert: true }
   );
 
+  let syncJobId: string;
+  try {
+    syncJobId = await enqueueBotSyncJob({ guildId, action: "autorole_reconcile", requestedBy: sess.user.discordId || sess.user.sub });
+  } catch (error) {
+    if (previous) await autoroles.replaceOne({ guild_id: guildId }, previous, { upsert: true });
+    else await autoroles.deleteOne({ guild_id: guildId });
+    throw error;
+  }
   return NextResponse.json({
     ok: true,
+    syncJobId,
     autorole: {
       guildId,
       enabled: parsed.data.enabled,
