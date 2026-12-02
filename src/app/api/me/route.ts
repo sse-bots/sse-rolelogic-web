@@ -11,6 +11,7 @@ export async function GET() {
     {
       authenticated: Boolean(sess),
       user: sess?.user || null,
+      scopes: sess?.scopes ?? [],
       accountsUrl: getAccountsBaseUrl(),
       botInviteUrl: buildBotInviteUrl(),
     },

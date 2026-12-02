@@ -22,6 +22,7 @@ interface OAuthStatePayload {
   verifier: string;
   nextPath: string;
   redirectUri?: string;
+  requestedScopes?: string[];
   createdAt: number;
 }
 
@@ -96,6 +97,7 @@ export async function GET(req: Request) {
   const tokenData = (await tokenRes.json()) as {
     access_token?: string;
     refresh_token?: string;
+    scope?: string;
     expires_in?: number;
   };
   if (!tokenData.access_token) {
@@ -151,6 +153,19 @@ export async function GET(req: Request) {
     },
     accessToken: tokenData.access_token,
     refreshToken: tokenData.refresh_token || null,
+    scopes:
+      typeof tokenData.scope === "string" && tokenData.scope.trim()
+        ? tokenData.scope.trim().split(/\s+/).filter(Boolean)
+        : Array.isArray(saved.requestedScopes) && saved.requestedScopes.length > 0
+          ? saved.requestedScopes
+          : [
+              "openid",
+              "profile",
+              "email",
+              "offline_access",
+              "sse:servers",
+              "sse:roles",
+            ],
     expiresAt: Date.now() + Math.max(60, Number(tokenData.expires_in) || 3600) * 1000,
   };
 

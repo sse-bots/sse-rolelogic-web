@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
 import {
   buildBotInviteUrl,
   fetchBotGuildIdSet,
@@ -20,13 +21,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ guildId: string }> }
 ) {
   const sess = await getSession();
   if (!sess) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
 
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);

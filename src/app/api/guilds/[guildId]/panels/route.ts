@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
+import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
 import {
   fetchBotGuildIdSet,
   fetchGuildDiscordContext,
@@ -53,6 +54,8 @@ function fail(error: string, status: number) {
 export async function GET(req: Request, context: Ctx) {
   const sess = await getSession();
   if (!sess) return fail("Unauthorized", 401);
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return fail(access.error, access.status);
@@ -97,6 +100,8 @@ export async function GET(req: Request, context: Ctx) {
 export async function POST(req: Request, context: Ctx) {
   const sess = await getSession();
   if (!sess) return fail("Unauthorized", 401);
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return fail(access.error, access.status);
@@ -171,6 +176,8 @@ export async function POST(req: Request, context: Ctx) {
 export async function PATCH(req: Request, context: Ctx) {
   const sess = await getSession();
   if (!sess) return fail("Unauthorized", 401);
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return fail(access.error, access.status);
@@ -272,6 +279,8 @@ export async function PATCH(req: Request, context: Ctx) {
 export async function DELETE(req: Request, context: Ctx) {
   const sess = await getSession();
   if (!sess) return fail("Unauthorized", 401);
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return fail(access.error, access.status);
