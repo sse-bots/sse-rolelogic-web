@@ -10,6 +10,7 @@ import {
   getOAuthClientId,
   sanitizeNextPath,
 } from "@/lib/auth";
+import { getLoginScopesForRoleLogic } from "@/lib/scope-enforcement";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,10 +39,8 @@ export async function GET(req: Request) {
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("client_id", clientId);
   authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set(
-    "scope",
-    "openid profile email offline_access sse:servers sse:roles"
-  );
+  const requestedScopes = await getLoginScopesForRoleLogic();
+  authUrl.searchParams.set("scope", requestedScopes.join(" "));
   authUrl.searchParams.set("state", state);
   authUrl.searchParams.set("code_challenge", challenge);
   authUrl.searchParams.set("code_challenge_method", "S256");
@@ -51,6 +50,7 @@ export async function GET(req: Request) {
     verifier,
     nextPath,
     redirectUri,
+    requestedScopes,
     createdAt: Date.now(),
   });
 

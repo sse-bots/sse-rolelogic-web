@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "avatars.githubusercontent.com" },
     ],
   },
+  outputFileTracingIncludes: {
+    "/api/endpoints": ["./src/app/api/**/route.ts"],
+  },
 };
 
 export default nextConfig;

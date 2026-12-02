@@ -20,6 +20,7 @@ export interface StoredRoleLogicSession {
   user: RoleLogicUser;
   accessToken: string;
   refreshToken?: string | null;
+  scopes?: string[];
   expiresAt: number;
 }
 
@@ -165,13 +166,19 @@ async function refreshSessionToken(
     const data = (await response.json()) as {
       access_token?: string;
       refresh_token?: string;
+      scope?: string;
       expires_in?: number;
     };
     if (!data.access_token) return null;
+    const nextScopes =
+      typeof data.scope === "string" && data.scope.trim()
+        ? data.scope.trim().split(/\s+/).filter(Boolean)
+        : session.scopes;
     return {
       ...session,
       accessToken: data.access_token,
       refreshToken: data.refresh_token || session.refreshToken,
+      ...(nextScopes ? { scopes: nextScopes } : {}),
       expiresAt: Date.now() + Math.max(60, Number(data.expires_in) || 3600) * 1000,
     };
   } catch {

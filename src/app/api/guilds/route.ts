@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
 import {
   SessionExpiredError,
   buildBotInviteUrl,
@@ -13,11 +14,13 @@ import type { DiscordGuildSummary } from "@/lib/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   const sess = await getSession();
   if (!sess) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
 
   let rawGuilds: Awaited<ReturnType<typeof fetchUserManageableGuilds>>;
   let botGuildIds: Set<string>;

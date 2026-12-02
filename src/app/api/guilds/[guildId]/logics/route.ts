@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
+import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
 import { fetchGuildDiscordContext } from "@/lib/discord";
 import { verifyGuildAccess } from "@/lib/discord";
 import {
@@ -69,6 +70,8 @@ export async function POST(
 ) {
   const sess = await getSession();
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
@@ -140,6 +143,8 @@ export async function PATCH(
 ) {
   const sess = await getSession();
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
@@ -229,6 +234,8 @@ export async function DELETE(
 ) {
   const sess = await getSession();
   if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });

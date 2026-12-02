@@ -1,0 +1,132 @@
+{
+  "service": "SSE RoleLogic",
+  "generatedAt": "2026-12-02T05:02:11.266688Z",
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/auth/callback/sse",
+      "service": "SSE RoleLogic",
+      "description": "Read auth / callback / sse (SSE RoleLogic).",
+      "protected": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/login",
+      "service": "SSE RoleLogic",
+      "description": "Read auth / login (SSE RoleLogic).",
+      "protected": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "service": "SSE RoleLogic",
+      "description": "Create / trigger auth / logout (SSE RoleLogic).",
+      "protected": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/ecosystem-apps",
+      "service": "SSE RoleLogic",
+      "description": "Read ecosystem apps (SSE RoleLogic).",
+      "protected": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/endpoints",
+      "service": "SSE RoleLogic",
+      "description": "Auto-discovered list of all SSE RoleLogic API URLs and HTTP methods.",
+      "protected": false
+    },
+    {
+      "method": "PUT",
+      "path": "/api/guilds/[guildId]/autorole",
+      "service": "SSE RoleLogic",
+      "description": "Replace / save guilds / guildId / autorole (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/guilds/[guildId]/logics",
+      "service": "SSE RoleLogic",
+      "description": "Create / trigger guilds / guildId / logics (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/guilds/[guildId]/logics",
+      "service": "SSE RoleLogic",
+      "description": "Update guilds / guildId / logics (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/guilds/[guildId]/logics",
+      "service": "SSE RoleLogic",
+      "description": "Delete guilds / guildId / logics (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/guilds/[guildId]/overview",
+      "service": "SSE RoleLogic",
+      "description": "Read guilds / guildId / overview (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/guilds/[guildId]/panels",
+      "service": "SSE RoleLogic",
+      "description": "Read guilds / guildId / panels (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/guilds/[guildId]/panels",
+      "service": "SSE RoleLogic",
+      "description": "Create / trigger guilds / guildId / panels (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/guilds/[guildId]/panels",
+      "service": "SSE RoleLogic",
+      "description": "Update guilds / guildId / panels (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/guilds/[guildId]/panels",
+      "service": "SSE RoleLogic",
+      "description": "Delete guilds / guildId / panels (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/guilds/[guildId]/sync",
+      "service": "SSE RoleLogic",
+      "description": "Read guilds / guildId / sync (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/guilds/[guildId]/sync",
+      "service": "SSE RoleLogic",
+      "description": "Create / trigger guilds / guildId / sync (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/guilds",
+      "service": "SSE RoleLogic",
+      "description": "Read guilds (SSE RoleLogic).",
+      "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/me",
+      "service": "SSE RoleLogic",
+      "description": "Read me (SSE RoleLogic).",
+      "protected": true
+    }
+  ]
+}
