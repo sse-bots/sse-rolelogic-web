@@ -25,6 +25,7 @@ import {
   type OrbitRolePill,
 } from "@/components/RoleOrbitCanvas";
 import { LogicStudioTab } from "@/components/dashboard/LogicStudioTab";
+import { describeLogic } from "@/lib/logic-rules";
 import { AutoroleTab } from "@/components/dashboard/AutoroleTab";
 import { ReactionPanelsTab } from "@/components/dashboard/ReactionPanelsTab";
 import { SafeguardAuditTab } from "@/components/dashboard/SafeguardAuditTab";
@@ -274,6 +275,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
         id: l.id,
         name: l.name,
         operator: l.operator,
+        expression: describeLogic(l.groups, l.groupOperator, (id) => roleMap.get(id)?.name || id),
         enabled: l.enabled,
         target: {
           name: `@${tr?.name || l.targetRoleId}`,
@@ -670,7 +672,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
                                 {l.name}
                               </span>
                               <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] font-black text-indigo-300">
-                                {l.operator}
+                                {l.groups.length > 1 ? `${l.groups.length} GROUPS · ${l.groupOperator}` : l.operator}
                               </span>
                             </div>
                             <div className="rl-text-muted truncate text-[11px]">
@@ -735,6 +737,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
               roles={roles}
               logics={logics}
               onChanged={handleChanged}
+              onError={(m) => showToast(m, "error")}
             />
           )}
 

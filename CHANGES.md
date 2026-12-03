@@ -40,3 +40,29 @@
 ## Bot (cogs/reaction_roles.py) – two tiny patches
 - Panels created from the website start as `pending_<id>`; restoring them on startup raised an error. They are now skipped until published.
 - `/reactionroles add` now enforces Discord's 20-reaction limit for emoji panels.
+
+---
+
+# v1.2 — Grouped logic rules
+
+## New: Create & Edit logic pages
+- `/dashboard/[guildId]/logics/new` and `/dashboard/[guildId]/logics/[logicId]/edit`
+- A rule is now a list of **condition groups**. Each group has its **own AND / OR** that applies only to the
+  roles inside it, a **rename** option (click the name) and a **drag handle** to reorder (mouse, touch, or
+  ↑/↓ keys on the handle). Groups are combined with one rule-level AND / OR, e.g.
+  `(@Artist AND @Streamer) OR (@Staff OR @Booster)`.
+- Live "How this rule reads" diagram and a "Test a member" simulator that shows which groups match.
+- Logic Studio tab is now a list (pause / edit / delete with in-app confirm) that links to the new pages.
+- The same role may appear in more than one group, e.g. `(A AND B) OR (A AND C)`.
+
+## API
+- `GET /api/guilds/[guildId]/logics[?id=]` (new): roles, bot permissions, the rule being edited, existing names.
+- `POST` / `PATCH` accept `groups` + `groupOperator`. The old `operator` + `conditionRoleIds` body still works
+  (stored as one group). All routes keep the v1.1 scope guard.
+- Rules created before this version open as a single group named "Conditions" — no migration needed.
+
+## Bot (apply together with the website)
+- `services/rolelogic_engine.py`: grouped evaluation (`matches_roles`); rules without `groups` behave exactly as before.
+- `bot.py`: deleting a role also removes it from groups and drops groups that become empty.
+- `cogs/rolelogic.py`: `/logic list` shows groups; `/logic edit` refuses rules with 2+ groups (edit them on the
+  dashboard) and keeps single-group dashboard rules consistent.

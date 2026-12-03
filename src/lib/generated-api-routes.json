@@ -1,6 +1,6 @@
 {
   "service": "SSE RoleLogic",
-  "generatedAt": "2026-12-02T05:02:11.266688Z",
+  "generatedAt": "2026-12-02T10:38:13.635Z",
   "endpoints": [
     {
       "method": "GET",
@@ -45,24 +45,31 @@
       "protected": true
     },
     {
+      "method": "GET",
+      "path": "/api/guilds/[guildId]/logics",
+      "service": "SSE RoleLogic",
+      "description": "Read, create, update, pause and delete grouped RoleLogic rules.",
+      "protected": true
+    },
+    {
       "method": "POST",
       "path": "/api/guilds/[guildId]/logics",
       "service": "SSE RoleLogic",
-      "description": "Create / trigger guilds / guildId / logics (SSE RoleLogic).",
+      "description": "Read, create, update, pause and delete grouped RoleLogic rules.",
       "protected": true
     },
     {
       "method": "PATCH",
       "path": "/api/guilds/[guildId]/logics",
       "service": "SSE RoleLogic",
-      "description": "Update guilds / guildId / logics (SSE RoleLogic).",
+      "description": "Read, create, update, pause and delete grouped RoleLogic rules.",
       "protected": true
     },
     {
       "method": "DELETE",
       "path": "/api/guilds/[guildId]/logics",
       "service": "SSE RoleLogic",
-      "description": "Delete guilds / guildId / logics (SSE RoleLogic).",
+      "description": "Read, create, update, pause and delete grouped RoleLogic rules.",
       "protected": true
     },
     {

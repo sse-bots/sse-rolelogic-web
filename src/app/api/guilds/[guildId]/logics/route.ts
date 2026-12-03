@@ -3,159 +3,219 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
-import { fetchGuildDiscordContext } from "@/lib/discord";
-import { verifyGuildAccess } from "@/lib/discord";
+import {
+  fetchBotGuildIdSet,
+  fetchGuildDiscordContext,
+  verifyGuildAccess,
+} from "@/lib/discord";
 import {
   enqueueBotSyncJob,
   getRoleLogicCollections,
   snowflakeToLong,
-  snowflakeToString,
 } from "@/lib/mongodb";
+import {
+  groupsInputSchema,
+  mapLogicDoc,
+  snowflakeSchema,
+  validateLogicConditions,
+  type GroupInput,
+} from "@/lib/logic";
+import { legacyToGroups } from "@/lib/logic-rules";
 
+// @route-desc: Read, create, update, pause and delete grouped RoleLogic rules.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const snowflakeSchema = z
+const NO_STORE = { "Cache-Control": "no-store" };
+
+const operatorSchema = z.enum(["AND", "OR"]);
+const nameSchema = z
   .string()
   .trim()
-  .regex(/^\d{15,22}$/, "Invalid Discord role ID.");
+  .min(2, "Logic name must be at least 2 characters.")
+  .max(60, "Logic name cannot exceed 60 characters.");
 
+/**
+ * Create body. New clients send `groups` + `groupOperator`. The previous flat
+ * shape (`operator` + `conditionRoleIds`) is still accepted and stored as a
+ * single group so existing integrations keep working.
+ */
 const createLogicSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(2, "Logic name must be at least 2 characters.")
-    .max(60, "Logic name cannot exceed 60 characters."),
+  name: nameSchema,
   targetRoleId: snowflakeSchema,
-  operator: z.enum(["AND", "OR"]),
-  conditionRoleIds: z
-    .array(snowflakeSchema)
-    .min(1, "Select at least 1 condition role.")
-    .max(25),
+  groups: groupsInputSchema.optional(),
+  groupOperator: operatorSchema.optional().default("AND"),
+  operator: operatorSchema.optional(),
+  conditionRoleIds: z.array(snowflakeSchema).min(1).max(25).optional(),
   enabled: z.boolean().optional().default(true),
 });
 
 const patchLogicSchema = z.object({
   id: z.string().trim().min(1),
-  name: z.string().trim().min(2).max(60).optional(),
+  name: nameSchema.optional(),
   targetRoleId: snowflakeSchema.optional(),
-  operator: z.enum(["AND", "OR"]).optional(),
+  groups: groupsInputSchema.optional(),
+  groupOperator: operatorSchema.optional(),
+  operator: operatorSchema.optional(),
   conditionRoleIds: z.array(snowflakeSchema).min(1).max(25).optional(),
   enabled: z.boolean().optional(),
 });
 
-function validateLogicRoles(
-  targetRoleId: string,
-  conditionRoleIds: string[],
-  roles: Awaited<ReturnType<typeof fetchGuildDiscordContext>>["roles"]
-): string | null {
-  if (conditionRoleIds.includes(targetRoleId)) {
-    return "Target role cannot also be one of the condition roles.";
-  }
-  const roleMap = new Map(roles.map((role) => [role.id, role]));
-  const targetRole = roleMap.get(targetRoleId);
-  if (!targetRole) return "The target role no longer exists in this server.";
-  if (!targetRole.assignableByBot) {
-    return `@${targetRole.name} cannot be assigned by the bot. Check managed roles and the bot's highest role.`;
-  }
-  for (const id of conditionRoleIds) {
-    if (!roleMap.has(id)) return "One of the condition roles no longer exists in this server.";
-  }
-  return null;
+type Ctx = { params: Promise<{ guildId: string }> };
+
+function fail(error: string, status: number) {
+  return NextResponse.json({ error }, { status, headers: NO_STORE });
 }
 
-export async function POST(
-  req: Request,
-  context: { params: Promise<{ guildId: string }> }
-) {
+function flatToGroups(
+  operator: "AND" | "OR" | undefined,
+  ids: string[] | undefined
+): GroupInput[] | undefined {
+  if (!ids) return undefined;
+  return legacyToGroups(operator || "OR", ids).map((g) => ({
+    id: g.id,
+    name: g.name,
+    operator: g.operator,
+    roleIds: g.roleIds,
+  }));
+}
+
+/**
+ * GET — everything the Create/Edit logic pages need in one request: live roles,
+ * bot permissions, and (with `?id=`) the rule being edited. Also returns the
+ * names already in use so the form can warn before saving.
+ */
+export async function GET(req: Request, context: Ctx) {
   const sess = await getSession();
-  if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!sess) return fail("Unauthorized", 401);
   const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
   if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+  if (!access.ok) return fail(access.error, access.status);
+
+  const botGuilds = await fetchBotGuildIdSet();
+  if (!botGuilds.has(guildId)) {
+    return fail("SSE RoleLogic isn't in this server yet. Invite the bot first.", 404);
+  }
+
+  const id = (new URL(req.url).searchParams.get("id") || "").trim();
+  const { logics } = await getRoleLogicCollections();
+  const [discordCtx, docs] = await Promise.all([
+    fetchGuildDiscordContext(guildId),
+    logics.find({ guild_id: guildId }).sort({ created_at: 1 }).toArray(),
+  ]);
+
+  if (discordCtx.roles.length === 0) {
+    return fail(
+      "Couldn't read this server's roles from Discord. Check the bot is in the server and try again.",
+      502
+    );
+  }
+
+  const mapped = docs.map((d) => mapLogicDoc(d, guildId));
+  const logic = id ? mapped.find((l) => l.id === id) || null : null;
+  if (id && !logic) return fail("Logic rule not found.", 404);
+
+  return NextResponse.json(
+    {
+      guild: discordCtx.guild || { id: guildId, name: access.guildName, iconUrl: null },
+      roles: discordCtx.roles,
+      botCheck: discordCtx.botCheck,
+      logic,
+      // Only names are needed for client-side duplicate warnings.
+      existingNames: mapped.map((l) => ({ id: l.id, name: l.name })),
+    },
+    { headers: NO_STORE }
+  );
+}
+
+export async function POST(req: Request, context: Ctx) {
+  const sess = await getSession();
+  if (!sess) return fail("Unauthorized", 401);
+  const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
+  if (!scopeGuard.ok) return scopeGuard.response;
+  const { guildId } = await context.params;
+  const access = await verifyGuildAccess(sess, guildId);
+  if (!access.ok) return fail(access.error, access.status);
 
   const body = await req.json().catch(() => null);
   const parsed = createLogicSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid logic rule." },
-      { status: 400 }
-    );
+    return fail(parsed.error.issues[0]?.message || "Invalid logic rule.", 400);
   }
-
   const d = parsed.data;
-  const uniqueConditions = Array.from(new Set(d.conditionRoleIds));
+
+  const groups = d.groups ?? flatToGroups(d.operator, d.conditionRoleIds);
+  if (!groups) return fail("Add at least one condition group.", 400);
+
   const discordCtx = await fetchGuildDiscordContext(guildId);
   if (discordCtx.roles.length === 0) {
-    return NextResponse.json({ error: "Couldn't read this server's roles from Discord. Check the bot is in the server and try again." }, { status: 502 });
+    return fail(
+      "Couldn't read this server's roles from Discord. Check the bot is in the server and try again.",
+      502
+    );
   }
   if (!discordCtx.botCheck.hasManageRoles || !discordCtx.botCheck.botTopRoleId) {
-    return NextResponse.json({ error: "The bot needs Manage Roles and a valid role position in this server." }, { status: 400 });
+    return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
   }
-  const roleError = validateLogicRoles(d.targetRoleId, uniqueConditions, discordCtx.roles);
-  if (roleError) return NextResponse.json({ error: roleError }, { status: 400 });
+  const checked = validateLogicConditions({
+    targetRoleId: d.targetRoleId,
+    groups,
+    groupOperator: d.groupOperator,
+    roles: discordCtx.roles,
+  });
+  if (!checked.ok) return fail(checked.error, 400);
 
   const nameKey = d.name.trim().toLowerCase();
   const { logics } = await getRoleLogicCollections();
   const exists = await logics.findOne({ guild_id: guildId, name_key: nameKey });
   if (exists) {
-    return NextResponse.json(
-      { error: `A RoleLogic rule named "${d.name}" already exists in this server.` },
-      { status: 409 }
-    );
+    return fail(`A RoleLogic rule named "${d.name}" already exists in this server.`, 409);
   }
 
   const now = new Date();
   const id = crypto.randomBytes(16).toString("hex");
-  const sortedConditionLongs = uniqueConditions
-    .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0))
-    .map(snowflakeToLong);
-
-  const newLogic = {
+  await logics.insertOne({
     _id: id as unknown as never,
     guild_id: guildId,
     name: d.name.trim(),
     name_key: nameKey,
     target_role_id: snowflakeToLong(d.targetRoleId),
-    operator: d.operator,
-    condition_role_ids: sortedConditionLongs,
+    ...checked.value,
     enabled: d.enabled,
     created_by: sess.user.discordId || sess.user.sub,
     created_at: now,
     updated_at: now,
-  };
-  await logics.insertOne(newLogic);
+  });
+
   let jobId: string;
   try {
-    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+    jobId = await enqueueBotSyncJob({
+      guildId,
+      action: "reconcile_guild",
+      requestedBy: sess.user.discordId || sess.user.sub,
+    });
   } catch (error) {
     await logics.deleteOne({ _id: id as unknown as never, guild_id: guildId });
     throw error;
   }
-  return NextResponse.json({ ok: true, id, syncJobId: jobId }, { status: 201 });
+  return NextResponse.json({ ok: true, id, syncJobId: jobId }, { status: 201, headers: NO_STORE });
 }
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ guildId: string }> }
-) {
+export async function PATCH(req: Request, context: Ctx) {
   const sess = await getSession();
-  if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!sess) return fail("Unauthorized", 401);
   const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
   if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+  if (!access.ok) return fail(access.error, access.status);
 
   const body = await req.json().catch(() => null);
   const parsed = patchLogicSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid update data." },
-      { status: 400 }
-    );
+    return fail(parsed.error.issues[0]?.message || "Invalid update data.", 400);
   }
 
   const d = parsed.data;
@@ -164,11 +224,10 @@ export async function PATCH(
     _id: d.id as unknown as never,
     guild_id: guildId,
   });
-  if (!existing) {
-    return NextResponse.json({ error: "Logic rule not found." }, { status: 404 });
-  }
+  if (!existing) return fail("Logic rule not found.", 404);
 
   const updates: Record<string, unknown> = { updated_at: new Date() };
+
   if (d.name !== undefined) {
     const nextKey = d.name.trim().toLowerCase();
     if (nextKey !== String(existing.name_key || "")) {
@@ -177,84 +236,96 @@ export async function PATCH(
         name_key: nextKey,
         _id: { $ne: d.id as unknown as never },
       });
-      if (clash) {
-        return NextResponse.json(
-          { error: `Another logic rule is already named "${d.name}".` },
-          { status: 409 }
-        );
-      }
+      if (clash) return fail(`Another logic rule is already named "${d.name}".`, 409);
     }
     updates.name = d.name.trim();
     updates.name_key = nextKey;
   }
 
-  const targetId = d.targetRoleId ?? snowflakeToString(existing.target_role_id);
-  const condIds = d.conditionRoleIds
-    ? Array.from(new Set(d.conditionRoleIds))
-    : (Array.isArray(existing.condition_role_ids) ? existing.condition_role_ids.map(snowflakeToString) : []);
-  const discordCtx = await fetchGuildDiscordContext(guildId);
-  if (discordCtx.roles.length === 0) {
-    return NextResponse.json({ error: "Couldn't read this server's roles from Discord. Try again in a moment." }, { status: 502 });
-  }
-  if (!discordCtx.botCheck.hasManageRoles || !discordCtx.botCheck.botTopRoleId) {
-    return NextResponse.json({ error: "The bot needs Manage Roles and a valid role position in this server." }, { status: 400 });
-  }
-  const roleError = validateLogicRoles(targetId, condIds, discordCtx.roles);
-  if (roleError) return NextResponse.json({ error: roleError }, { status: 400 });
+  // A pause/resume-only toggle skips the Discord lookups entirely.
+  const touchesConditions =
+    d.targetRoleId !== undefined ||
+    d.groups !== undefined ||
+    d.groupOperator !== undefined ||
+    d.operator !== undefined ||
+    d.conditionRoleIds !== undefined;
 
-  if (d.targetRoleId) {
-    updates.target_role_id = snowflakeToLong(targetId);
+  if (touchesConditions) {
+    const current = mapLogicDoc(existing, guildId);
+    const nextGroups: GroupInput[] =
+      d.groups ??
+      flatToGroups(d.operator, d.conditionRoleIds) ??
+      current.groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        operator: g.operator,
+        roleIds: g.roleIds,
+      }));
+    const nextTarget = d.targetRoleId ?? current.targetRoleId;
+
+    const discordCtx = await fetchGuildDiscordContext(guildId);
+    if (discordCtx.roles.length === 0) {
+      return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
+    }
+    if (!discordCtx.botCheck.hasManageRoles || !discordCtx.botCheck.botTopRoleId) {
+      return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
+    }
+    const checked = validateLogicConditions({
+      targetRoleId: nextTarget,
+      groups: nextGroups,
+      groupOperator: d.groupOperator ?? current.groupOperator,
+      roles: discordCtx.roles,
+    });
+    if (!checked.ok) return fail(checked.error, 400);
+
+    updates.target_role_id = snowflakeToLong(nextTarget);
+    Object.assign(updates, checked.value);
   }
-  if (d.conditionRoleIds !== undefined) {
-    updates.condition_role_ids = condIds
-      .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0))
-      .map(snowflakeToLong);
-  }
-  if (d.operator !== undefined) updates.operator = d.operator;
+
   if (d.enabled !== undefined) updates.enabled = d.enabled;
 
-  await logics.updateOne(
-    { _id: d.id as unknown as never, guild_id: guildId },
-    { $set: updates }
-  );
+  await logics.updateOne({ _id: d.id as unknown as never, guild_id: guildId }, { $set: updates });
 
   let jobId: string;
   try {
-    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+    jobId = await enqueueBotSyncJob({
+      guildId,
+      action: "reconcile_guild",
+      requestedBy: sess.user.discordId || sess.user.sub,
+    });
   } catch (error) {
     await logics.replaceOne({ _id: d.id as unknown as never, guild_id: guildId }, existing);
     throw error;
   }
-  return NextResponse.json({ ok: true, syncJobId: jobId });
+  return NextResponse.json({ ok: true, syncJobId: jobId }, { headers: NO_STORE });
 }
 
-export async function DELETE(
-  req: Request,
-  context: { params: Promise<{ guildId: string }> }
-) {
+export async function DELETE(req: Request, context: Ctx) {
   const sess = await getSession();
-  if (!sess) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!sess) return fail("Unauthorized", 401);
   const scopeGuard = await enforceRoleLogicEndpointScope(req, sess);
   if (!scopeGuard.ok) return scopeGuard.response;
   const { guildId } = await context.params;
   const access = await verifyGuildAccess(sess, guildId);
-  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
+  if (!access.ok) return fail(access.error, access.status);
 
-  const { searchParams } = new URL(req.url);
-  const id = (searchParams.get("id") || "").trim();
-  if (!id) {
-    return NextResponse.json({ error: "Logic id is required." }, { status: 400 });
-  }
+  const id = (new URL(req.url).searchParams.get("id") || "").trim();
+  if (!id) return fail("Logic id is required.", 400);
 
   const { logics } = await getRoleLogicCollections();
   const removed = await logics.findOneAndDelete({ _id: id as unknown as never, guild_id: guildId });
-  if (!removed) return NextResponse.json({ error: "Logic rule not found." }, { status: 404 });
+  if (!removed) return fail("Logic rule not found.", 404);
+
   let jobId: string;
   try {
-    jobId = await enqueueBotSyncJob({ guildId, action: "reconcile_guild", requestedBy: sess.user.discordId || sess.user.sub });
+    jobId = await enqueueBotSyncJob({
+      guildId,
+      action: "reconcile_guild",
+      requestedBy: sess.user.discordId || sess.user.sub,
+    });
   } catch (error) {
     await logics.insertOne(removed);
     throw error;
   }
-  return NextResponse.json({ ok: true, syncJobId: jobId });
+  return NextResponse.json({ ok: true, syncJobId: jobId }, { headers: NO_STORE });
 }
