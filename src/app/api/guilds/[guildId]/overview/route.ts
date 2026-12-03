@@ -9,6 +9,7 @@ import {
 } from "@/lib/discord";
 import { getRoleLogicCollections, snowflakeToString } from "@/lib/mongodb";
 import { mapPanelDoc } from "@/lib/panels";
+import { mapLogicDoc } from "@/lib/logic";
 import type {
   AuditOverviewDTO,
   AutoroleConfigDTO,
@@ -88,24 +89,7 @@ export async function GET(
       .toArray(),
   ]);
 
-  const logics: RoleLogicRuleDTO[] = logicDocs.map((d) => ({
-    id: String(d._id),
-    guildId: String(d.guild_id || guildId),
-    name: String(d.name || "Untitled Logic"),
-    targetRoleId: snowflakeToString(d.target_role_id),
-    operator: d.operator === "AND" ? "AND" : "OR",
-    conditionRoleIds: Array.isArray(d.condition_role_ids)
-      ? d.condition_role_ids.map(snowflakeToString).filter(Boolean)
-      : [],
-    enabled: d.enabled !== false,
-    createdBy: d.created_by ? String(d.created_by) : null,
-    createdAt: d.created_at
-      ? new Date(d.created_at as string | Date).toISOString()
-      : null,
-    updatedAt: d.updated_at
-      ? new Date(d.updated_at as string | Date).toISOString()
-      : null,
-  }));
+  const logics: RoleLogicRuleDTO[] = logicDocs.map((d) => mapLogicDoc(d, guildId));
 
   const autorole: AutoroleConfigDTO = {
     guildId,

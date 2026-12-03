@@ -15,6 +15,8 @@ export interface OrbitLogicChain {
   id: string;
   name: string;
   operator: "AND" | "OR";
+  /** Full readable rule, e.g. "(@A AND @B) OR (@C)". Used in the tooltip. */
+  expression?: string;
   conditions: Array<{ name: string; color: string }>;
   target: { name: string; color: string };
   enabled: boolean;
@@ -151,7 +153,7 @@ export function RoleOrbitCanvas({
   });
   const logicInfo = (chain: OrbitLogicChain, condNames: string): Info => ({
     title: `Logic: ${chain.name} (${chain.enabled ? "Active" : "Paused"})`,
-    detail: `IF ${condNames} → GRANT ${chain.target.name}`,
+    detail: `IF ${chain.expression || condNames} → GRANT ${chain.target.name}`,
     color: chain.target.color,
   });
   const autoInfo = (item: OrbitRolePill): Info => ({

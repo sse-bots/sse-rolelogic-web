@@ -24,3 +24,8 @@ Next.js 15 + TypeScript + MongoDB web dashboard for the **SSE RoleLogic** Discor
    - Check **Trusted First-Party SSE Website** and **Show in SSE App Launcher & Homepage**.
 2. Add the environment variables from `.env.example` to Vercel.
 3. Add `cogs/web_sync.py` (included in the bot sync patch) to your `sse-rolelogic` Python bot so web panel creates/edits/deletes and manual reconciliations sync to Discord within 5 seconds.
+
+### Logic rules with groups
+Rules are built from **condition groups**. AND / OR inside a group applies only to that group's roles; the groups are
+then combined with one rule-level AND / OR. Create and edit them at `/dashboard/<server>/logics/new` and
+`/dashboard/<server>/logics/<id>/edit`. **The bot must be updated too** (it evaluates the rules).

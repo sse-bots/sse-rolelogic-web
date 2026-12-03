@@ -1,3 +1,5 @@
+import type { LogicGroupDTO } from "./logic-rules";
+
 export interface DiscordGuildSummary {
   id: string;
   name: string;
@@ -48,8 +50,17 @@ export interface RoleLogicRuleDTO {
   guildId: string;
   name: string;
   targetRoleId: string;
+  /**
+   * Legacy/flat view kept for older UI code: for a single-group rule this is the
+   * group's operator, for multi-group rules it is the group-combining operator.
+   */
   operator: "AND" | "OR";
+  /** Flat, de-duplicated union of every group's roles. */
   conditionRoleIds: string[];
+  /** Ordered condition groups (legacy rules are exposed as one group). */
+  groups: LogicGroupDTO[];
+  /** How the groups combine with each other. */
+  groupOperator: "AND" | "OR";
   enabled: boolean;
   createdBy: string | null;
   createdAt: string | null;
