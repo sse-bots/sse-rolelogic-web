@@ -29,6 +29,7 @@ export function PanelEditorLoader({
   const [data, setData] = useState<LoadedData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [redirecting, setRedirecting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,6 +41,7 @@ export function PanelEditorLoader({
         credentials: "include",
       });
       if (res.status === 401) {
+        setRedirecting(true);
         router.replace(`/sign-in?next=${encodeURIComponent(window.location.pathname)}`);
         return;
       }
@@ -69,7 +71,7 @@ export function PanelEditorLoader({
     void load();
   }, [load]);
 
-  if (loading) {
+  if (loading || redirecting) {
     return (
       <div className="space-y-5">
         <div className="rl-card h-16 animate-pulse rounded-2xl" />

@@ -18,7 +18,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<Mode>("dark");
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("sse_rolelogic_theme");
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem("sse_rolelogic_theme");
+    } catch {
+      /* storage blocked */
+    }
     const next: Mode = saved === "light" ? "light" : "dark";
     setMode(next);
     document.documentElement.classList.toggle("light", next === "light");
@@ -26,13 +31,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   function toggleMode() {
-    setMode((prev) => {
-      const next: Mode = prev === "dark" ? "light" : "dark";
+    const next: Mode = mode === "dark" ? "light" : "dark";
+    setMode(next);
+    try {
       window.localStorage.setItem("sse_rolelogic_theme", next);
-      document.documentElement.classList.toggle("light", next === "light");
-      document.documentElement.classList.toggle("dark", next === "dark");
-      return next;
-    });
+    } catch {
+      /* storage can be blocked (private mode); the theme still switches for this visit */
+    }
+    document.documentElement.classList.toggle("light", next === "light");
+    document.documentElement.classList.toggle("dark", next === "dark");
   }
 
   return (

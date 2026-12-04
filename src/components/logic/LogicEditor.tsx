@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useUnsavedGuard } from "@/components/useUnsavedGuard";
 import { GroupCard } from "@/components/logic/GroupCard";
 import { LogicPreview } from "@/components/logic/LogicPreview";
 import { OperatorPill, OperatorToggle } from "@/components/logic/LogicParts";
@@ -85,6 +86,7 @@ export function LogicEditor({ guildId, ctx, logic }: Props) {
     JSON.stringify({ name, targetRoleId, enabled, groupOperator, groups });
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot() !== initialSnapshot;
+  const { pendingHref, cancelLeave, confirmLeave } = useUnsavedGuard(dirty, skipGuard);
 
   useEffect(() => {
     if (!dirty) return;
@@ -741,6 +743,17 @@ export function LogicEditor({ guildId, ctx, logic }: Props) {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingHref !== null}
+        title="Discard your changes?"
+        message="You have unsaved changes. If you leave this page now they will be lost."
+        confirmLabel="Discard & leave"
+        cancelLabel="Keep editing"
+        danger
+        onCancel={cancelLeave}
+        onConfirm={confirmLeave}
+      />
 
       <ConfirmDialog
         open={leaveConfirm}

@@ -118,7 +118,7 @@ export async function fetchUserManageableGuilds(
   }
 }
 
-async function discordBotFetch<T>(path: string): Promise<T | null> {
+async function discordBotFetch<T>(path: string, attempt = 0): Promise<T | null> {
   const token = getBotToken();
   if (!token) return null;
   try {
@@ -129,6 +129,13 @@ async function discordBotFetch<T>(path: string): Promise<T | null> {
       },
       cache: "no-store",
     });
+    // Discord rate limit: wait the requested time (max 2s) and try once more
+    // instead of silently returning "no data" (which looked like an empty server).
+    if (res.status === 429 && attempt < 1) {
+      const retryAfter = Number(res.headers.get("retry-after")) || 1;
+      await new Promise((r) => setTimeout(r, Math.min(2000, Math.max(250, retryAfter * 1000))));
+      return discordBotFetch<T>(path, attempt + 1);
+    }
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -146,11 +153,19 @@ export async function fetchBotGuildIdSet(): Promise<Set<string>> {
   if (Date.now() < botGuildIdsCache.expiresAt && botGuildIdsCache.ids.size > 0) {
     return botGuildIdsCache.ids;
   }
-  const guilds = await discordBotFetch<Array<{ id: string }>>(
-    "/users/@me/guilds?limit=200"
-  );
-  if (!Array.isArray(guilds)) return botGuildIdsCache.ids;
-  const set = new Set(guilds.map((g) => String(g.id)));
+  // Discord returns at most 200 guilds per request, so page through them all.
+  const set = new Set<string>();
+  let after = "";
+  for (let page = 0; page < 25; page++) {
+    const batch = await discordBotFetch<Array<{ id: string }>>(
+      `/users/@me/guilds?limit=200${after ? `&after=${after}` : ""}`
+    );
+    // On failure keep serving the last good list rather than reporting "bot not installed".
+    if (!Array.isArray(batch)) return botGuildIdsCache.ids;
+    for (const g of batch) set.add(String(g.id));
+    if (batch.length < 200) break;
+    after = String(batch[batch.length - 1].id);
+  }
   botGuildIdsCache.ids = set;
   botGuildIdsCache.expiresAt = Date.now() + 15_000;
   return set;

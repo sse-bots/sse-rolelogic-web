@@ -69,10 +69,10 @@ export default function ServerPickerPage() {
 
   if (unauth) {
     return (
-      <div className="mx-auto mt-14 max-w-md rounded-3xl border border-indigo-500/25 bg-[#0b1124]/90 p-8 text-center shadow-2xl">
+      <div className="rl-card mx-auto mt-14 max-w-md rounded-3xl p-8 text-center shadow-2xl">
         <Orbit className="mx-auto mb-3 h-10 w-10 text-indigo-400" />
-        <h1 className="text-xl font-black text-white">Sign In Required</h1>
-        <p className="mt-2 text-xs text-slate-400">
+        <h1 className="rl-text-primary text-xl font-black">Sign In Required</h1>
+        <p className="rl-text-muted mt-2 text-xs">
           Sign in with your SSE Account to view and manage Discord servers running
           SSE RoleLogic.
         </p>
@@ -129,6 +129,7 @@ export default function ServerPickerPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search server name..."
+              aria-label="Search servers"
               className="rl-input w-full rounded-xl py-2 pl-9 pr-3 text-xs"
             />
           </div>
@@ -190,6 +191,18 @@ export default function ServerPickerPage() {
             Make sure Discord is linked to your SSE Account and you have
             Administrator or Manage Roles permission in at least one server.
           </p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rl-card rounded-3xl p-8 text-center">
+          <Search className="rl-text-muted mx-auto mb-2 h-8 w-8" />
+          <p className="rl-text-primary text-sm font-extrabold">No servers match “{query.trim()}”</p>
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="mt-2 text-xs font-bold text-indigo-400 hover:underline"
+          >
+            Clear search
+          </button>
         </div>
       ) : (
         <div className="space-y-8">

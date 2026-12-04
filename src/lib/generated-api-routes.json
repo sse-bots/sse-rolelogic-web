@@ -1,6 +1,6 @@
 {
   "service": "SSE RoleLogic",
-  "generatedAt": "2026-12-04T00:04:55.110Z",
+  "generatedAt": "2026-12-04T08:19:17.148Z",
   "endpoints": [
     {
       "method": "GET",
@@ -134,6 +134,13 @@
       "service": "SSE RoleLogic",
       "description": "Read guilds (SSE RoleLogic).",
       "protected": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "service": "SSE RoleLogic",
+      "description": "Lightweight liveness probe (no auth, no database access).",
+      "protected": false
     },
     {
       "method": "GET",

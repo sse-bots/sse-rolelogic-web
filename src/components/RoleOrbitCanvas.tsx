@@ -132,7 +132,11 @@ export function RoleOrbitCanvas({
   reactionItems,
   compact = false,
 }: RoleOrbitCanvasProps) {
-  const [paused, setPaused] = useState(false);
+  // Manual pause (button) and hover pause are tracked separately so moving the
+  // mouse out of the stage never un-pauses an orbit the user paused on purpose.
+  const [manualPaused, setManualPaused] = useState(false);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const paused = manualPaused || hoverPaused;
   const [hoveredInfo, setHoveredInfo] = useState<{
     title: string;
     detail: string;
@@ -172,9 +176,9 @@ export function RoleOrbitCanvas({
   return (
     <div
       className={`rl-orbit-stage rl-starfield rounded-3xl border border-indigo-500/25 p-4 shadow-2xl sm:p-5 ${stageHeight}`}
-      onMouseEnter={() => setPaused(true)}
+      onMouseEnter={() => setHoverPaused(true)}
       onMouseLeave={() => {
-        setPaused(false);
+        setHoverPaused(false);
         setHoveredInfo(null);
       }}
     >
@@ -187,10 +191,11 @@ export function RoleOrbitCanvas({
 
         <button
           type="button"
-          onClick={() => setPaused((v) => !v)}
+          onClick={() => setManualPaused((v) => !v)}
+          aria-pressed={manualPaused}
           className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/80 px-3 py-1 text-[10px] font-bold text-slate-300 transition hover:border-indigo-400 hover:text-white"
         >
-          {paused ? (
+          {manualPaused ? (
             <>
               <Play className="h-3 w-3 text-emerald-400" />
               Resume Orbit

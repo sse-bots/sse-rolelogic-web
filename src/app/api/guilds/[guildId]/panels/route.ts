@@ -399,19 +399,22 @@ export async function PATCH(req: Request, context: Ctx) {
       show_role_list: existing.show_role_list !== false,
       attached: false,
       active: true,
-      draft: false,
+      // A copy of a draft is still a draft: it must not be posted until someone presses Send.
+      draft: isDraft,
       options: Array.isArray(existing.options) ? existing.options : [],
       created_by: requestedBy,
       created_at: now,
       updated_at: now,
     });
-    const syncJobId = await enqueueBotSyncJob({
-      guildId,
-      action: "panel_create",
-      panelId: newPanelId,
-      channelId: targetCh,
-      requestedBy,
-    });
+    const syncJobId = isDraft
+      ? null
+      : await enqueueBotSyncJob({
+          guildId,
+          action: "panel_create",
+          panelId: newPanelId,
+          channelId: targetCh,
+          requestedBy,
+        });
     return NextResponse.json({ ok: true, panelId: newPanelId, syncJobId }, { headers: NO_STORE });
   }
 
