@@ -33,6 +33,7 @@ import {
   type DraftOption,
 } from "@/components/panels/draft";
 import {
+  MAX_DROPDOWN_GROUPS,
   MAX_OPTIONS,
   MODE_META,
   PLAIN_DESCRIPTION_LIMIT,
