@@ -82,6 +82,17 @@ export interface ReactionRoleOptionDTO {
   group: string;
   group_mode: "exclusive" | "multi";
   max_select: number;
+  /** Fewest roles a member must keep in this group (0 = no minimum). */
+  min_select: number;
+}
+
+/** A custom emoji of the server, used for `:name:` shortcuts and the emoji picker. */
+export interface DiscordEmojiDTO {
+  id: string;
+  name: string;
+  animated: boolean;
+  available: boolean;
+  imageUrl: string;
 }
 
 export interface ReactionRolePanelDTO {
@@ -94,6 +105,14 @@ export interface ReactionRolePanelDTO {
   description: string;
   mode: "reaction" | "buttons" | "dropdown";
   messageType: "embed" | "plain";
+  /** Show the automatic "Default / role list" in the message. */
+  showRoleList: boolean;
+  /** false = paused: no roles are given or removed until resumed. */
+  active: boolean;
+  /** Saved but not posted to Discord yet. */
+  draft: boolean;
+  /** Lives on an existing message instead of a message the bot posted. */
+  attached: boolean;
   options: ReactionRoleOptionDTO[];
   createdBy: string | null;
   createdAt: string | null;

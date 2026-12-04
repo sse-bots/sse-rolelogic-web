@@ -29,3 +29,8 @@ Next.js 15 + TypeScript + MongoDB web dashboard for the **SSE RoleLogic** Discor
 Rules are built from **condition groups**. AND / OR inside a group applies only to that group's roles; the groups are
 then combined with one rule-level AND / OR. Create and edit them at `/dashboard/<server>/logics/new` and
 `/dashboard/<server>/logics/<id>/edit`. **The bot must be updated too** (it evaluates the rules).
+
+### Reaction roles: extra options
+Emoji, button and dropdown panels support: `:emoji_name:` emoji, min/max per group, an optional automatic role list,
+adding roles to an **existing message** (paste its link), **send now or save as draft**, **send again**
+(the previous message stops working), and **pause / resume** (per panel or all). The bot must be updated too.

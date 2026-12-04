@@ -21,7 +21,9 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DiscordPreview } from "@/components/panels/DiscordPreview";
+import { AttachPicker, type AttachTarget } from "@/components/panels/AttachPicker";
 import { EmojiField } from "@/components/panels/EmojiField";
+import { GroupSettings } from "@/components/panels/GroupSettings";
 import {
   draftsFromPanel,
   flattenDrafts,
@@ -31,21 +33,21 @@ import {
   type DraftOption,
 } from "@/components/panels/draft";
 import {
-  MAX_DROPDOWN_GROUPS,
   MAX_OPTIONS,
   MODE_META,
   PLAIN_DESCRIPTION_LIMIT,
-  checkEmoji,
+  cleanLabel,
   estimatePanelTextLength,
   groupKey,
+  resolveEmojiInput,
   textLimitFor,
-  type GroupMode,
   type MessageType,
   type PanelMode,
 } from "@/lib/panel-rules";
 import type {
   BotPermissionsCheck,
   DiscordChannelDTO,
+  DiscordEmojiDTO,
   DiscordRoleDTO,
   ReactionRolePanelDTO,
 } from "@/lib/types";
@@ -54,6 +56,8 @@ export interface PanelEditorContext {
   guild: { id: string; name: string; iconUrl: string | null };
   roles: DiscordRoleDTO[];
   channels: DiscordChannelDTO[];
+  /** Server emoji for `:name:` and the picker. */
+  emojis: DiscordEmojiDTO[];
   botCheck: BotPermissionsCheck;
 }
 
@@ -140,6 +144,8 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
         messageType: panel.messageType,
         groups: d.groups,
         options: d.options,
+        showRoleList: panel.showRoleList,
+        placement: (panel.attached ? "existing" : "new") as "new" | "existing",
       };
     }
     const g = newGroup();
@@ -151,6 +157,8 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       messageType: "embed" as MessageType,
       groups: [g],
       options: [newOption(g.id)],
+      showRoleList: true,
+      placement: "new" as "new" | "existing",
     };
     // Only compute once per mount; edits live in state below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,6 +171,14 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
   const [messageType, setMessageType] = useState<MessageType>(initial.messageType);
   const [groups, setGroups] = useState<DraftGroup[]>(initial.groups);
   const [options, setOptions] = useState<DraftOption[]>(initial.options);
+  const [showRoleList, setShowRoleList] = useState(initial.showRoleList);
+  const [placement, setPlacement] = useState<"new" | "existing">(initial.placement);
+  const [attachTarget, setAttachTarget] = useState<AttachTarget | null>(null);
+  // New panel: send now by default. A saved draft stays a draft unless asked to send.
+  const isDraft = Boolean(panel?.draft);
+  const [sendNow, setSendNow] = useState(isEdit ? false : true);
+  const attached = placement === "existing";
+  const emojis = ctx.emojis;
 
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -173,7 +189,10 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
   const errorRef = useRef<HTMLDivElement>(null);
 
   const snapshot = (): string =>
-    JSON.stringify({ mode, channelId, title, description, messageType, groups, options });
+    JSON.stringify({
+      mode, channelId, title, description, messageType, groups, options,
+      showRoleList, placement, sendNow, attach: attachTarget?.messageId ?? null,
+    });
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot() !== initialSnapshot;
 
@@ -220,18 +239,39 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
   const channelName = ctx.channels.find((c) => c.id === channelId)?.name || "";
   const maxOptions = MAX_OPTIONS[mode];
   const multiGroup = groups.length > 1;
-  const showGroupSettings = mode !== "reaction";
+  // Min/max apply to every panel type. Emoji panels keep ONE group (just the limits) unless an
+  // older panel already has several.
+  const allowGroups = mode !== "reaction" || groups.length > 1;
+  const roleCounts: Record<string, number> = {};
+  for (const o of options) roleCounts[o.groupId] = (roleCounts[o.groupId] || 0) + 1;
+
+  // Resolve `:name:` (and the pasted full form) to the final emoji once, for validation and saving.
+  const resolveEmoji = (raw: string): string => {
+    const r = resolveEmojiInput(raw, emojis);
+    return r.ok ? r.value : raw.trim();
+  };
 
   // ----- validation (mirrors the server + the bot) --------------------------
   const validation = useMemo(() => {
     const field: Record<string, string> = {};
     const optionErrors: Record<string, { role?: string; emoji?: string }> = {};
 
-    if (!title.trim()) field.title = "Give the panel a title.";
-    if (!description.trim()) field.description = "Add a short instruction for members.";
-    else if (messageType === "plain" && description.length > PLAIN_DESCRIPTION_LIMIT)
-      field.description = `Plain messages show only ${PLAIN_DESCRIPTION_LIMIT} characters. Shorten it or switch to Embed.`;
-    if (!isEdit && !channelId) field.channel = "Choose the channel to post in.";
+    if (attached) {
+      if (!isEdit) {
+        if (!attachTarget) field.attach = "Paste the link of the message to add the roles to.";
+        else if (mode !== "reaction" && !attachTarget.info.sentByThisBot)
+          field.attach =
+            "Buttons and dropdowns can only be added to messages the bot sent. Use emoji reactions, or pick a message the bot sent.";
+        else if (attachTarget.alreadyPanelId && attachTarget.alreadyPanelId !== panel?.panelId)
+          field.attach = "That message already has a role panel.";
+      }
+    } else {
+      if (!title.trim()) field.title = "Give the panel a title.";
+      if (!description.trim()) field.description = "Add a short instruction for members.";
+      else if (messageType === "plain" && description.length > PLAIN_DESCRIPTION_LIMIT)
+        field.description = `Plain messages show only ${PLAIN_DESCRIPTION_LIMIT} characters. Shorten it or switch to Embed.`;
+      if (!isEdit && !channelId) field.channel = "Choose the channel to post in.";
+    }
 
     if (options.length === 0) field.roles = "Add at least one role.";
     else if (options.length > maxOptions)
@@ -255,7 +295,7 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       }
 
       if (mode === "reaction" || o.emoji.trim()) {
-        const c = checkEmoji(o.emoji);
+        const c = resolveEmojiInput(o.emoji, emojis);
         if (!c.ok) e.emoji = c.error;
         else if (mode === "reaction") {
           if (seenEmoji.has(c.value)) e.emoji = "Each role needs a different emoji.";
@@ -265,56 +305,55 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       if (e.role || e.emoji) optionErrors[o.key] = e;
     }
 
+    // Reaction panels added to an existing message share its 20-reaction limit.
+    if (attached && attachTarget && mode === "reaction" && !field.roles) {
+      const ours = new Set(options.filter((o) => o.emoji.trim()).map((o) => resolveEmoji(o.emoji)));
+      const others = attachTarget.info.reactions.filter((r) => !ours.has(r));
+      if (others.length + ours.size > MAX_OPTIONS.reaction)
+        field.roles = `That message already has ${others.length} other reactions; Discord allows 20 per message in total.`;
+    }
+
     const groupErrors: Record<string, string> = {};
-    if (showGroupSettings) {
-      const names = new Map<string, string>();
-      for (const g of groups) {
-        const k = groupKey(g.name);
-        if (names.has(k)) groupErrors[g.id] = `Another group is already called “${k}”.`;
-        names.set(k, g.id);
+    const names = new Map<string, string>();
+    for (const g of groups) {
+      const k = groupKey(g.name);
+      if (names.has(k)) groupErrors[g.id] = `Another group is already called “${k}”.`;
+      names.set(k, g.id);
+      const count = options.filter((o) => o.groupId === g.id).length;
+      if (g.mode === "multi") {
+        if (g.min > g.max) groupErrors[g.id] = "The minimum can't be higher than the maximum.";
+        else if (count > 0 && g.min > count)
+          groupErrors[g.id] = `The minimum is ${g.min}, but this group only has ${count} role${count === 1 ? "" : "s"}.`;
       }
-      if (mode === "dropdown") {
-        const used = new Set(options.map((o) => o.groupId));
-        if (used.size > MAX_DROPDOWN_GROUPS)
-          field.groups = `Dropdown panels support at most ${MAX_DROPDOWN_GROUPS} groups.`;
-      }
+    }
+    if (mode === "dropdown") {
+      const used = new Set(options.map((o) => o.groupId));
+      if (used.size > 5) field.groups = "Dropdown panels support at most 5 groups.";
     }
 
     const flat = flattenDrafts(mode, groups, options).map((o) => ({
       ...o,
+      emoji: o.emoji ? resolveEmoji(o.emoji) : "",
       label: o.label || roleMap.get(o.role_id)?.name || "Role",
     }));
     const textLength = estimatePanelTextLength({
-      messageType,
-      title,
-      description,
-      options: flat,
+      messageType, title, description, options: flat, showRoleList,
     });
     const textLimit = textLimitFor(messageType);
-    if (textLength > textLimit && !field.description)
-      field.description = `The panel text is too long for Discord (${textLength}/${textLimit}). Shorten the description or labels.`;
+    if (!attached && textLength > textLimit && !field.description)
+      field.description = `The panel text is too long for Discord (${textLength}/${textLimit}). Shorten the description or labels, or remove the automatic role list.`;
 
     const first =
       Object.values(field)[0] ||
       Object.values(groupErrors)[0] ||
-      Object.values(optionErrors)
-        .flatMap((x) => [x.role, x.emoji])
-        .find(Boolean) ||
+      Object.values(optionErrors).flatMap((x) => [x.role, x.emoji]).find(Boolean) ||
       null;
 
     return { field, optionErrors, groupErrors, textLength, textLimit, blocking: first };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    title,
-    description,
-    messageType,
-    channelId,
-    options,
-    groups,
-    mode,
-    maxOptions,
-    roleMap,
-    isEdit,
-    showGroupSettings,
+    title, description, messageType, channelId, options, groups, mode, maxOptions, roleMap,
+    isEdit, showRoleList, attached, attachTarget, emojis, panel?.panelId,
   ]);
 
   // ----- permission hints (server-wide; channel overrides may differ) -------
@@ -323,12 +362,12 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
     const out: string[] = [];
     if (!b.hasManageRoles) out.push("Manage Roles");
     if (!b.hasViewChannel) out.push("View Channels");
-    if (!b.hasSendMessages) out.push("Send Messages");
+    if (!attached && !b.hasSendMessages) out.push("Send Messages");
     if (!b.hasReadHistory) out.push("Read Message History");
-    if (messageType === "embed" && !b.hasEmbedLinks) out.push("Embed Links");
+    if (!attached && messageType === "embed" && !b.hasEmbedLinks) out.push("Embed Links");
     if (mode === "reaction" && !b.hasAddReactions) out.push("Add Reactions");
     return out;
-  }, [ctx.botCheck, messageType, mode]);
+  }, [ctx.botCheck, messageType, mode, attached]);
 
   // ----- option / group mutations ------------------------------------------
   function updateOption(key: string, patch: Partial<DraftOption>) {
@@ -351,8 +390,12 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       prev.map((g) => {
         if (g.id !== id) return g;
         const next = { ...g, ...patch };
-        if (next.mode === "exclusive") next.max = 1;
-        else if (patch.mode === "multi" && g.mode === "exclusive") next.max = 25;
+        if (next.mode === "exclusive") {
+          next.max = 1;
+          next.min = Math.min(next.min, 1);
+        } else if (patch.mode === "multi" && g.mode === "exclusive") {
+          next.max = 25;
+        }
         return next;
       })
     );
@@ -389,32 +432,55 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       return;
     }
 
-    const flat = flattenDrafts(mode, groups, options);
+    // `:name:` is stored as the real emoji so the bot never has to guess.
+    const flat = flattenDrafts(mode, groups, options).map((o) => ({
+      ...o,
+      emoji: o.emoji ? resolveEmoji(o.emoji) : "",
+      // Don't store a duplicated emoji ("🎮 Gamer" + 🎮); the bot cleans labels the same way.
+      label: o.label
+        ? cleanLabel(o.label, o.emoji ? resolveEmoji(o.emoji) : "", roleMap.get(o.role_id)?.name)
+        : "",
+    }));
     setSaving(true);
     try {
+      let body: Record<string, unknown>;
+      if (isEdit) {
+        body = attached
+          ? { action: "update", panelId: panel!.panelId, options: flat, sendNow: isDraft ? sendNow : undefined }
+          : {
+              action: "update",
+              panelId: panel!.panelId,
+              title: title.trim(),
+              description: description.trim(),
+              messageType,
+              showRoleList,
+              options: flat,
+              sendNow: isDraft ? sendNow : undefined,
+            };
+      } else if (attached) {
+        body = {
+          mode,
+          options: flat,
+          sendNow,
+          attach: { channelId: attachTarget!.channelId, messageId: attachTarget!.messageId },
+        };
+      } else {
+        body = {
+          channelId,
+          title: title.trim(),
+          description: description.trim(),
+          mode,
+          messageType,
+          showRoleList,
+          sendNow,
+          options: flat,
+        };
+      }
       const res = await fetch(`/api/guilds/${guildId}/panels`, {
         method: isEdit ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          isEdit
-            ? {
-                action: "update",
-                panelId: panel!.panelId,
-                title: title.trim(),
-                description: description.trim(),
-                messageType,
-                options: flat,
-              }
-            : {
-                channelId,
-                title: title.trim(),
-                description: description.trim(),
-                mode,
-                messageType,
-                options: flat,
-              }
-        ),
+        body: JSON.stringify(body),
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string };
       if (res.status === 401) {
@@ -428,13 +494,17 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
         return;
       }
       skipGuard.current = true;
+      const name = attached ? "the panel" : `“${title.trim()}”`;
+      const where = attached ? `#${attachTarget?.channelName || panel?.channelId}` : `#${channelName || "your channel"}`;
+      let flash: string;
+      if (isEdit && isDraft && !sendNow) flash = `Saved ${name} as a draft.`;
+      else if (isEdit && isDraft && sendNow) flash = `Saved and sending ${name} to ${where}.`;
+      else if (isEdit) flash = `Saved ${name} — the bot is updating Discord.`;
+      else if (!sendNow) flash = `Saved ${name} as a draft — press Send when you're ready.`;
+      else if (attached) flash = `Adding the roles to the existing message in ${where}.`;
+      else flash = `Created ${name} — the bot is posting it to ${where}.`;
       try {
-        sessionStorage.setItem(
-          "rl_flash",
-          isEdit
-            ? `Saved “${title.trim()}” — the bot is updating the Discord message.`
-            : `Created “${title.trim()}” — the bot is posting it to #${channelName || "your channel"}.`
-        );
+        sessionStorage.setItem("rl_flash", flash);
       } catch {
         /* storage can be unavailable in private mode; the redirect still works */
       }
@@ -465,7 +535,14 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
       groups={groups}
       options={options}
       roleMap={roleMap}
-      channelName={channelName}
+      channelName={attached ? attachTarget?.channelName || "" : channelName}
+      showRoleList={showRoleList}
+      emojis={emojis}
+      attached={
+        attached && attachTarget
+          ? { authorName: attachTarget.info.authorName, contentPreview: attachTarget.info.contentPreview }
+          : null
+      }
     />
   );
 
@@ -487,11 +564,19 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
           </h1>
           <p className="rl-text-muted mt-1 text-xs">
             {isEdit
-              ? "Changes are saved, then the bot updates the message in Discord within a few seconds."
+              ? isDraft
+                ? "This draft hasn't been sent yet. Save it, or send it to Discord now."
+                : "Changes are saved, then the bot updates the message in Discord within a few seconds."
               : "Pick a type, write the message, add your roles — the bot posts it for you."}
           </p>
         </div>
       </div>
+
+      {panel?.draft && (
+        <div className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-3 text-xs text-indigo-400">
+          Draft — nothing has been posted to Discord yet.
+        </div>
+      )}
 
       {panel?.pendingSync && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-400">
@@ -574,90 +659,171 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
                 })}
               </div>
             )}
+
+            {/* Where do the roles go: a new message, or one that already exists */}
+            <div className="space-y-2 border-t pt-3 rl-divider">
+              <div className="rl-text-secondary text-xs font-bold">Where should the roles go?</div>
+              {isEdit ? (
+                <p className="rl-text-muted text-[11px]">
+                  {attached
+                    ? "These roles are added to an existing message. That can't be changed here."
+                    : "A message posted by the bot."}
+                </p>
+              ) : (
+                <div role="radiogroup" aria-label="Where should the roles go" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {([
+                    ["new", "Post a new message", "The bot posts a fresh message with your text."],
+                    ["existing", "Add to an existing message", "Paste a message link — its text stays untouched."],
+                  ] as const).map(([value, label, blurb]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={placement === value}
+                      onClick={() => setPlacement(value)}
+                      className={`rounded-2xl border p-3 text-left transition ${
+                        placement === value ? "border-indigo-400 bg-indigo-500/15" : "rl-inset hover:border-indigo-500/50"
+                      }`}
+                    >
+                      <span className="rl-text-primary block text-xs font-extrabold">{label}</span>
+                      <span className="rl-text-muted mt-0.5 block text-[11px] leading-snug">{blurb}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
 
           {/* 2 · Message */}
           <section className="rl-card space-y-4 rounded-3xl p-4 sm:p-5">
-            <h2 className="rl-text-primary text-sm font-extrabold">2 · Message</h2>
+            <h2 className="rl-text-primary text-sm font-extrabold">
+              2 · {attached ? "Existing message" : "Message"}
+            </h2>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <FieldLabel htmlFor="rl-channel">Post in channel *</FieldLabel>
-                {isEdit ? (
-                  <div className="rl-inset rl-text-secondary flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs">
-                    <Hash className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{channelName || panel?.channelId}</span>
-                    <Lock className="rl-text-muted ml-auto h-3 w-3 shrink-0" />
-                  </div>
-                ) : (
-                  <select
-                    id="rl-channel"
-                    value={channelId}
-                    onChange={(e) => setChannelId(e.target.value)}
-                    className="rl-input w-full rounded-xl px-3 py-2.5 text-xs"
-                  >
-                    <option value="">Pick a channel…</option>
-                    {ctx.channels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        #{c.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {showErr(validation.field.channel) && (
-                  <p className="mt-1 text-[11px] text-rose-400">{validation.field.channel}</p>
-                )}
-              </div>
-
-              <div>
-                <FieldLabel>Message style</FieldLabel>
-                <Segmented<MessageType>
-                  label="Message style"
-                  value={messageType}
-                  onChange={setMessageType}
-                  options={[
-                    { value: "embed", label: "Embed (recommended)" },
-                    { value: "plain", label: "Plain message" },
-                  ]}
+            {attached ? (
+              <>
+                <AttachPicker
+                  guildId={guildId}
+                  mode={mode}
+                  channels={ctx.channels}
+                  value={attachTarget}
+                  onChange={setAttachTarget}
+                  locked={isEdit ? { channelId: panel!.channelId, messageId: panel!.messageId } : undefined}
+                  ownPanelId={panel?.panelId}
                 />
-              </div>
-            </div>
+                {showErr(validation.field.attach) && (
+                  <p className="text-[11px] text-rose-400">{validation.field.attach}</p>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <FieldLabel htmlFor="rl-channel">Post in channel *</FieldLabel>
+                    {isEdit ? (
+                      <div className="rl-inset rl-text-secondary flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs">
+                        <Hash className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{channelName || panel?.channelId}</span>
+                        <Lock className="rl-text-muted ml-auto h-3 w-3 shrink-0" />
+                      </div>
+                    ) : (
+                      <select
+                        id="rl-channel"
+                        value={channelId}
+                        onChange={(e) => setChannelId(e.target.value)}
+                        className="rl-input w-full rounded-xl px-3 py-2.5 text-xs"
+                      >
+                        <option value="">Pick a channel…</option>
+                        {ctx.channels.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            #{c.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {showErr(validation.field.channel) && (
+                      <p className="mt-1 text-[11px] text-rose-400">{validation.field.channel}</p>
+                    )}
+                  </div>
 
-            <div>
-              <FieldLabel htmlFor="rl-title" hint={`${title.length}/256`}>
-                Title *
-              </FieldLabel>
-              <input
-                id="rl-title"
-                value={title}
-                maxLength={256}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Choose your region & ping roles"
-                className="rl-input w-full rounded-xl px-3.5 py-2.5 text-xs"
-              />
-              {showErr(validation.field.title) && (
-                <p className="mt-1 text-[11px] text-rose-400">{validation.field.title}</p>
-              )}
-            </div>
+                  <div>
+                    <FieldLabel>Message style</FieldLabel>
+                    <Segmented<MessageType>
+                      label="Message style"
+                      value={messageType}
+                      onChange={setMessageType}
+                      options={[
+                        { value: "embed", label: "Embed (recommended)" },
+                        { value: "plain", label: "Plain message" },
+                      ]}
+                    />
+                  </div>
+                </div>
 
-            <div>
-              <FieldLabel htmlFor="rl-desc" hint={`${description.length}/${countLimit}`}>
-                Instructions *
-              </FieldLabel>
-              <textarea
-                id="rl-desc"
-                rows={3}
-                value={description}
-                maxLength={3000}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Tell members what to do, e.g. “Pick the roles you want.”"
-                className="rl-input w-full resize-y rounded-xl px-3.5 py-2.5 text-xs"
-              />
-              {(showErr(validation.field.description) ||
-                (validation.field.description && messageType === "plain")) && (
-                <p className="mt-1 text-[11px] text-rose-400">{validation.field.description}</p>
-              )}
-            </div>
+                <div>
+                  <FieldLabel htmlFor="rl-title" hint={`${title.length}/256`}>
+                    Title *
+                  </FieldLabel>
+                  <input
+                    id="rl-title"
+                    value={title}
+                    maxLength={256}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Choose your region & ping roles"
+                    className="rl-input w-full rounded-xl px-3.5 py-2.5 text-xs"
+                  />
+                  {showErr(validation.field.title) && (
+                    <p className="mt-1 text-[11px] text-rose-400">{validation.field.title}</p>
+                  )}
+                </div>
+
+                <div>
+                  <FieldLabel htmlFor="rl-desc" hint={`${description.length}/${countLimit}`}>
+                    Instructions *
+                  </FieldLabel>
+                  <textarea
+                    id="rl-desc"
+                    rows={3}
+                    value={description}
+                    maxLength={3000}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Tell members what to do, e.g. “Pick the roles you want.”"
+                    className="rl-input w-full resize-y rounded-xl px-3.5 py-2.5 text-xs"
+                  />
+                  {(showErr(validation.field.description) ||
+                    (validation.field.description && messageType === "plain")) && (
+                    <p className="mt-1 text-[11px] text-rose-400">{validation.field.description}</p>
+                  )}
+                </div>
+
+                {/* Predefined role list: keep it or remove it */}
+                <div className="rl-inset space-y-2.5 rounded-2xl p-3.5">
+                  <div>
+                    <div className="rl-text-primary text-xs font-extrabold">Automatic role list</div>
+                    <p className="rl-text-muted mt-0.5 text-[11px]">
+                      Under your text, the bot can list every role for you. Keep it, or remove it and use only
+                      your own text.
+                    </p>
+                  </div>
+                  <Segmented<"auto" | "none">
+                    label="Automatic role list"
+                    value={showRoleList ? "auto" : "none"}
+                    onChange={(v) => setShowRoleList(v === "auto")}
+                    options={[
+                      { value: "auto", label: "Keep the list" },
+                      { value: "none", label: "Remove it" },
+                    ]}
+                  />
+                  {showRoleList && (
+                    <div className="rounded-xl bg-[#2B2D31] p-3 text-[11px] text-slate-300">
+                      <div className="font-bold text-slate-100">Default</div>
+                      <div>🎮 <strong>Gamer</strong> — @Gamer</div>
+                      <div>🎨 <strong>Artist</strong> — @Artist</div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </section>
 
           {/* 3 · Roles (z-10 keeps the emoji popover above the sticky action bar's siblings) */}
@@ -687,100 +853,19 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
               </span>
             </div>
 
-            {/* Selection groups (buttons + dropdown only) */}
-            {showGroupSettings && (
-              <div className="rl-inset space-y-3 rounded-2xl p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="rl-text-primary text-xs font-extrabold">
-                      {multiGroup ? "Selection groups" : "How many roles can a member pick?"}
-                    </div>
-                    {mode === "dropdown" && (
-                      <p className="rl-text-muted mt-0.5 text-[10px]">
-                        Each group becomes its own dropdown menu (up to {MAX_DROPDOWN_GROUPS}).
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={addGroup}
-                    disabled={mode === "dropdown" && groups.length >= MAX_DROPDOWN_GROUPS}
-                    className="rl-card rl-text-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold hover:text-indigo-400 disabled:opacity-40"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Add group
-                  </button>
-                </div>
-
-                {groups.map((g, idx) => (
-                  <div
-                    key={g.id}
-                    className={multiGroup ? "rl-card space-y-2.5 rounded-xl p-3" : "space-y-2.5"}
-                  >
-                    {multiGroup && (
-                      <div className="flex items-center gap-2">
-                        <input
-                          aria-label={`Group ${idx + 1} name`}
-                          value={g.name}
-                          maxLength={40}
-                          onChange={(e) => updateGroup(g.id, { name: e.target.value })}
-                          placeholder="Group name (e.g. Region)"
-                          className="rl-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeGroup(g.id)}
-                          aria-label={`Remove group ${g.name}`}
-                          className="rl-inset rl-tap flex shrink-0 items-center justify-center rounded-lg px-2.5 text-rose-400 hover:bg-rose-500/15"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-                    {validation.groupErrors[g.id] && (
-                      <p className="text-[11px] text-rose-400">{validation.groupErrors[g.id]}</p>
-                    )}
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9rem]">
-                      <Segmented<GroupMode>
-                        label={`Selection rule for ${g.name}`}
-                        value={g.mode}
-                        onChange={(v) => updateGroup(g.id, { mode: v })}
-                        options={[
-                          { value: "multi", label: "Several roles" },
-                          { value: "exclusive", label: "One role only" },
-                        ]}
-                      />
-                      <div className="flex items-center gap-2">
-                        <label
-                          htmlFor={`max-${g.id}`}
-                          className="rl-text-muted shrink-0 text-[11px] font-semibold"
-                        >
-                          Up to
-                        </label>
-                        <input
-                          id={`max-${g.id}`}
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          max={25}
-                          disabled={g.mode === "exclusive"}
-                          value={g.mode === "exclusive" ? 1 : g.max}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            updateGroup(g.id, {
-                              max: Number.isFinite(n) ? Math.max(1, Math.min(25, Math.round(n) || 1)) : 25,
-                            });
-                          }}
-                          className="rl-input w-full rounded-xl px-3 py-2 text-xs disabled:opacity-50"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {validation.field.groups && (
-                  <p className="text-[11px] text-rose-400">{validation.field.groups}</p>
-                )}
-              </div>
+            {/* Selection rules: minimum / maximum (and groups for buttons + dropdowns) */}
+            <GroupSettings
+              groups={groups}
+              mode={mode}
+              roleCounts={roleCounts}
+              groupErrors={validation.groupErrors}
+              onUpdate={updateGroup}
+              onAdd={addGroup}
+              onRemove={removeGroup}
+              allowGroups={allowGroups}
+            />
+            {validation.field.groups && (
+              <p className="text-[11px] text-rose-400">{validation.field.groups}</p>
             )}
 
             {/* Option cards */}
@@ -870,6 +955,7 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
                                 onChange={(v) => updateOption(o.key, { emoji: v })}
                                 required
                                 forceValidate={attempted}
+                                emojis={emojis}
                               />
                             </div>
                             {roleField}
@@ -893,7 +979,11 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
                                 value={o.label}
                                 maxLength={mode === "buttons" ? 80 : 100}
                                 onChange={(e) => updateOption(o.key, { label: e.target.value })}
-                                placeholder={selected?.name || "Defaults to the role name"}
+                                placeholder={
+                                  selected
+                                    ? cleanLabel(selected.name, o.emoji.trim() ? resolveEmoji(o.emoji) : "", selected.name)
+                                    : "Defaults to the role name"
+                                }
                                 className="rl-input w-full rounded-xl px-3 py-2.5 text-xs"
                               />
                             </div>
@@ -904,6 +994,7 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
                                 value={o.emoji}
                                 onChange={(v) => updateOption(o.key, { emoji: v })}
                                 forceValidate={attempted}
+                                emojis={emojis}
                               />
                             </div>
                           </div>
@@ -964,6 +1055,29 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
               </button>
             </div>
           </section>
+
+          {/* 4 · Publish: send now, or keep it as a draft */}
+          {(!isEdit || isDraft) && (
+            <section className="rl-card space-y-3 rounded-3xl p-4 sm:p-5">
+              <h2 className="rl-text-primary text-sm font-extrabold">4 · {isEdit ? "Send" : "Publish"}</h2>
+              <Segmented<"now" | "draft">
+                label="Send now or save as draft"
+                value={sendNow ? "now" : "draft"}
+                onChange={(v) => setSendNow(v === "now")}
+                options={[
+                  { value: "now", label: attached ? "Add it now" : "Send to Discord now" },
+                  { value: "draft", label: "Save as a draft" },
+                ]}
+              />
+              <p className="rl-text-muted text-[11px]">
+                {sendNow
+                  ? attached
+                    ? "The roles are added to the message as soon as you save."
+                    : "The bot posts the message as soon as you save."
+                  : "Nothing is sent. The draft appears in your list, and you can send it later with one click."}
+              </p>
+            </section>
+          )}
         </div>
 
         {/* Desktop live preview */}
@@ -1031,7 +1145,13 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              {isEdit ? "Save changes" : "Publish to Discord"}
+              {isEdit
+                ? isDraft
+                  ? sendNow ? "Save & send" : "Save draft"
+                  : "Save changes"
+                : !sendNow
+                  ? "Save draft"
+                  : attached ? "Add to message" : "Publish to Discord"}
             </button>
           </div>
         </div>

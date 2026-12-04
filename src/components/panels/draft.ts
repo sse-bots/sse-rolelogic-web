@@ -14,6 +14,9 @@ export interface DraftGroup {
   id: string;
   name: string;
   mode: GroupMode;
+  /** Fewest roles a member must keep (0 = no minimum). */
+  min: number;
+  /** Most roles a member may hold from this group. */
   max: number;
 }
 
@@ -33,7 +36,7 @@ export function uid(prefix: string): string {
 }
 
 export function newGroup(name = "default"): DraftGroup {
-  return { id: uid("g"), name, mode: "multi", max: 25 };
+  return { id: uid("g"), name, mode: "multi", min: 0, max: 25 };
 }
 
 export function newOption(groupId: string): DraftOption {
@@ -63,6 +66,7 @@ export function draftsFromPanel(panel: ReactionRolePanelDTO): {
         id: uid("g"),
         name: k,
         mode: o.group_mode,
+        min: o.group_mode === "exclusive" ? Math.min(1, o.min_select || 0) : Math.max(0, Math.min(25, o.min_select || 0)),
         max: o.group_mode === "exclusive" ? 1 : Math.max(1, Math.min(25, o.max_select || 25)),
       };
       byKey.set(k, g);
@@ -101,6 +105,7 @@ export function flattenDrafts(
       group: groupKey(g.name),
       group_mode: g.mode,
       max_select: g.mode === "exclusive" ? 1 : Math.max(1, Math.min(25, g.max)),
+      min_select: g.mode === "exclusive" ? Math.min(1, g.min) : Math.max(0, Math.min(25, g.min)),
     };
   });
 }
