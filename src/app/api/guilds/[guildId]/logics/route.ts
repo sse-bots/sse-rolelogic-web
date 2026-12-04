@@ -258,7 +258,8 @@ export async function PATCH(req: Request, context: Ctx) {
       current.groups.map((g) => ({
         id: g.id,
         name: g.name,
-        operator: g.operator,
+        // Legacy `operator` on its own changes the operator of a single-group rule.
+        operator: current.groups.length === 1 && d.operator ? d.operator : g.operator,
         roleIds: g.roleIds,
       }));
     const nextTarget = d.targetRoleId ?? current.targetRoleId;

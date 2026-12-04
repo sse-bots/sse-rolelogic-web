@@ -131,7 +131,9 @@ export function ReactionPanelsTab({
     call(
       p,
       () => patch({ action: "duplicate", panelId: p.panelId, targetChannelId: p.channelId }),
-      `Duplicated “${p.title}” — the bot is posting the copy.`,
+      p.draft
+        ? `Duplicated the draft “${p.title}” — it stays a draft until you send it.`
+        : `Duplicated “${p.title}” — the bot is posting the copy.`,
       "Could not duplicate the panel."
     );
 

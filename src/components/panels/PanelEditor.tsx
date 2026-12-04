@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useUnsavedGuard } from "@/components/useUnsavedGuard";
 import { DiscordPreview } from "@/components/panels/DiscordPreview";
 import { AttachPicker, type AttachTarget } from "@/components/panels/AttachPicker";
 import { EmojiField } from "@/components/panels/EmojiField";
@@ -192,10 +193,13 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
   const snapshot = (): string =>
     JSON.stringify({
       mode, channelId, title, description, messageType, groups, options,
-      showRoleList, placement, sendNow, attach: attachTarget?.messageId ?? null,
+      showRoleList, placement, sendNow,
+      // When editing, the message is fixed and loaded asynchronously: it is not a user edit.
+      attach: isEdit ? null : attachTarget?.messageId ?? null,
     });
   const [initialSnapshot] = useState(snapshot);
   const dirty = snapshot() !== initialSnapshot;
+  const { pendingHref, cancelLeave, confirmLeave } = useUnsavedGuard(dirty, skipGuard);
 
   useEffect(() => {
     if (!dirty) return;
@@ -1198,6 +1202,17 @@ export function PanelEditor({ guildId, ctx, panel }: Props) {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingHref !== null}
+        title="Discard your changes?"
+        message="You have unsaved changes. If you leave this page now they will be lost."
+        confirmLabel="Discard & leave"
+        cancelLabel="Keep editing"
+        danger
+        onCancel={cancelLeave}
+        onConfirm={confirmLeave}
+      />
 
       <ConfirmDialog
         open={leaveConfirm}

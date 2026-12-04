@@ -105,3 +105,22 @@
 ## Fixes found while testing
 - Reactions on a re-synced attached message are added in the panel's order (a set was shuffling them).
 - The "Remove" button on existing-message panels now has the matching accessible name.
+
+---
+
+# v1.3.1 — Bug-fix pass
+
+- **Orbit:** hovering the stage no longer un-pauses an orbit paused with the Pause button.
+- **Server list:** servers beyond the first 200 the bot is in are now found (was capped, showing "bot not installed");
+  Discord rate limits (429) are retried once instead of returning empty data.
+- **Server picker:** "no results" message when a search matches nothing; sign-in card follows the light theme.
+- **Panel editor:** opening an attached-message panel no longer counts as "unsaved changes".
+- **Duplicate panel:** duplicating a draft keeps it a draft (it used to post to Discord immediately).
+- **Logic API:** a legacy `operator`-only PATCH is no longer silently ignored.
+- **Editors / dashboard:** no flash of an empty error card while redirecting to sign-in; `next` is URL-encoded.
+- **Confirm dialog:** no longer re-steals focus on every parent render.
+- **Theme:** localStorage access is guarded; toggle has no side effects inside a state updater.
+- **Logout:** cookie is cleared with the same attributes it was set with.
+- **New:** `GET /api/health` (referenced by the scope guard and route scanner but missing).
+- **Light theme:** error card text on the dashboard is readable.
+- **Unsaved changes:** the logic and panel editors now ask before leaving through any in-app link (navbar, logo, server switcher), not just on reload/close.

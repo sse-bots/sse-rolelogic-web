@@ -81,6 +81,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "error" } | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const redirectingRef = useRef(false);
   const [reconciling, setReconciling] = useState(false);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -123,7 +124,9 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
           credentials: "include",
         });
         if (res.status === 401) {
-          router.push(`/sign-in?next=/dashboard/${guildId}`);
+          // Keep the loading skeleton on screen while the redirect happens.
+          redirectingRef.current = true;
+          router.push(`/sign-in?next=${encodeURIComponent(`/dashboard/${guildId}`)}`);
           return;
         }
         const j = await res.json().catch(() => ({}));
@@ -138,7 +141,7 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
         if (silent) showToast("Network error while refreshing.", "error");
         else setError("Network error while loading server overview.");
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && !redirectingRef.current) setLoading(false);
       }
     },
     [guildId, router, showToast]
@@ -321,13 +324,13 @@ export function GuildDashboardClient({ guildId }: { guildId: string }) {
     return (
       <div className="mx-auto mt-12 max-w-md rounded-3xl border border-rose-500/35 bg-rose-500/10 p-6 text-center">
         <AlertTriangle className="mx-auto mb-2 h-8 w-8 text-rose-400" />
-        <div className="text-sm font-extrabold text-white">
+        <div className="rl-text-primary text-sm font-extrabold">
           Cannot Access Server
         </div>
-        <p className="mt-1 text-xs text-rose-300">{error}</p>
+        <p className="mt-1 text-xs text-rose-400">{error}</p>
         <Link
           href="/dashboard"
-          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-500"
         >
           Back to Server List
         </Link>
