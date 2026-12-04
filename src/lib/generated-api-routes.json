@@ -1,6 +1,6 @@
 {
   "service": "SSE RoleLogic",
-  "generatedAt": "2026-12-02T10:38:13.635Z",
+  "generatedAt": "2026-12-04T00:04:55.110Z",
   "endpoints": [
     {
       "method": "GET",
@@ -81,30 +81,37 @@
     },
     {
       "method": "GET",
+      "path": "/api/guilds/[guildId]/panels/message",
+      "service": "SSE RoleLogic",
+      "description": "Look up an existing Discord message so reaction roles can be attached to it.",
+      "protected": true
+    },
+    {
+      "method": "GET",
       "path": "/api/guilds/[guildId]/panels",
       "service": "SSE RoleLogic",
-      "description": "Read guilds / guildId / panels (SSE RoleLogic).",
+      "description": "Read, create, edit, send, resend, pause and delete reaction role panels.",
       "protected": true
     },
     {
       "method": "POST",
       "path": "/api/guilds/[guildId]/panels",
       "service": "SSE RoleLogic",
-      "description": "Create / trigger guilds / guildId / panels (SSE RoleLogic).",
+      "description": "Read, create, edit, send, resend, pause and delete reaction role panels.",
       "protected": true
     },
     {
       "method": "PATCH",
       "path": "/api/guilds/[guildId]/panels",
       "service": "SSE RoleLogic",
-      "description": "Update guilds / guildId / panels (SSE RoleLogic).",
+      "description": "Read, create, edit, send, resend, pause and delete reaction role panels.",
       "protected": true
     },
     {
       "method": "DELETE",
       "path": "/api/guilds/[guildId]/panels",
       "service": "SSE RoleLogic",
-      "description": "Delete guilds / guildId / panels (SSE RoleLogic).",
+      "description": "Read, create, edit, send, resend, pause and delete reaction role panels.",
       "protected": true
     },
     {

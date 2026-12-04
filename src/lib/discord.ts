@@ -2,6 +2,7 @@ import { getAccountsBaseUrl, type StoredRoleLogicSession } from "./auth";
 import type {
   BotPermissionsCheck,
   DiscordChannelDTO,
+  DiscordEmojiDTO,
   DiscordRoleDTO,
 } from "./types";
 
@@ -190,11 +191,12 @@ export async function fetchGuildDiscordContext(guildId: string): Promise<{
   guild: { id: string; name: string; iconUrl: string | null } | null;
   roles: DiscordRoleDTO[];
   channels: DiscordChannelDTO[];
+  emojis: DiscordEmojiDTO[];
   botCheck: BotPermissionsCheck;
 }> {
   const botUserId = await getBotUserId();
 
-  const [rawGuild, rawRoles, rawChannels, rawBotMember] = await Promise.all([
+  const [rawGuild, rawRoles, rawChannels, rawBotMember, rawEmojis] = await Promise.all([
     discordBotFetch<{ id: string; name: string; icon?: string | null; owner_id?: string }>(
       `/guilds/${guildId}`
     ),
@@ -203,7 +205,22 @@ export async function fetchGuildDiscordContext(guildId: string): Promise<{
     botUserId
       ? discordBotFetch<{ roles?: string[] }>(`/guilds/${guildId}/members/${botUserId}`)
       : Promise.resolve(null),
+    discordBotFetch<Array<{ id: string; name: string; animated?: boolean; available?: boolean }>>(
+      `/guilds/${guildId}/emojis`
+    ),
   ]);
+
+  // Custom emoji: lets members type :name: and pick from a list (never fatal if it fails).
+  const emojis: DiscordEmojiDTO[] = (Array.isArray(rawEmojis) ? rawEmojis : [])
+    .filter((e) => e && e.id && e.name)
+    .map((e) => ({
+      id: String(e.id),
+      name: String(e.name),
+      animated: Boolean(e.animated),
+      available: e.available !== false,
+      imageUrl: `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? "gif" : "png"}?size=48`,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const roleList = Array.isArray(rawRoles) ? rawRoles : [];
   const botRoleIds = new Set(Array.isArray(rawBotMember?.roles) ? rawBotMember.roles : []);
@@ -272,6 +289,7 @@ export async function fetchGuildDiscordContext(guildId: string): Promise<{
       : null,
     roles,
     channels,
+    emojis,
     botCheck: {
       hasManageRoles: hasPerm(PERM_MANAGE_ROLES),
       hasViewChannel: hasPerm(PERM_VIEW_CHANNEL),
@@ -325,4 +343,60 @@ export async function verifyGuildAccess(
     };
   }
   return { ok: true, guildName: found.name };
+}
+
+export interface DiscordMessageInfo {
+  id: string;
+  channelId: string;
+  authorId: string;
+  authorName: string;
+  authorIsBot: boolean;
+  /** True when THIS bot wrote the message (required for buttons and dropdowns). */
+  sentByThisBot: boolean;
+  contentPreview: string;
+  hasEmbeds: boolean;
+  hasComponents: boolean;
+  /** Emoji already on the message (unicode or `<:name:id>`), for the 20-reaction limit. */
+  reactions: string[];
+}
+
+/**
+ * Fetches a message with the bot token so the dashboard can show what is being
+ * attached to. Returns null when the message or channel can't be read.
+ */
+export async function fetchDiscordMessage(
+  channelId: string,
+  messageId: string
+): Promise<DiscordMessageInfo | null> {
+  if (!/^\d{15,22}$/.test(channelId) || !/^\d{15,22}$/.test(messageId)) return null;
+  const botUserId = await getBotUserId();
+  const raw = await discordBotFetch<{
+    id: string;
+    channel_id: string;
+    content?: string;
+    author?: { id: string; username?: string; global_name?: string | null; bot?: boolean };
+    embeds?: Array<{ title?: string; description?: string }>;
+    components?: unknown[];
+    reactions?: Array<{ emoji: { id: string | null; name: string | null; animated?: boolean } }>;
+  }>(`/channels/${channelId}/messages/${messageId}`);
+  if (!raw || !raw.id) return null;
+
+  const firstEmbed = raw.embeds?.[0];
+  const text = (raw.content || firstEmbed?.title || firstEmbed?.description || "").trim();
+  return {
+    id: raw.id,
+    channelId: raw.channel_id || channelId,
+    authorId: raw.author?.id || "",
+    authorName: raw.author?.global_name || raw.author?.username || "Unknown",
+    authorIsBot: Boolean(raw.author?.bot),
+    sentByThisBot: Boolean(botUserId && raw.author?.id === botUserId),
+    contentPreview: text.length > 220 ? `${text.slice(0, 217)}…` : text,
+    hasEmbeds: Boolean(raw.embeds && raw.embeds.length > 0),
+    hasComponents: Boolean(raw.components && raw.components.length > 0),
+    reactions: (raw.reactions || []).map((r) =>
+      r.emoji.id
+        ? `<${r.emoji.animated ? "a" : ""}:${r.emoji.name}:${r.emoji.id}>`
+        : String(r.emoji.name || "")
+    ),
+  };
 }

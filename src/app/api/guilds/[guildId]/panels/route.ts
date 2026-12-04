@@ -5,6 +5,7 @@ import { getSession } from "@/lib/auth";
 import { enforceRoleLogicEndpointScope } from "@/lib/scope-enforcement";
 import {
   fetchBotGuildIdSet,
+  fetchDiscordMessage,
   fetchGuildDiscordContext,
   verifyGuildAccess,
 } from "@/lib/discord";
@@ -15,29 +16,47 @@ import {
   optionSchema,
   validatePanel,
 } from "@/lib/panels";
+import { MAX_OPTIONS, PLAIN_DESCRIPTION_LIMIT } from "@/lib/panel-rules";
 
+// @route-desc: Read, create, edit, send, resend, pause and delete reaction role panels.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const snowflake = z.string().trim().regex(/^\d{15,22}$/, "Invalid Discord ID.");
 
 const createPanelSchema = z.object({
-  channelId: z.string().trim().regex(/^\d{15,22}$/, "Select a Discord channel."),
-  title: z.string().trim().min(1, "Panel title is required.").max(256, "Title can be at most 256 characters."),
-  description: z.string().trim().min(1, "Panel description is required.").max(3000, "Description can be at most 3,000 characters."),
+  /** Where a NEW message is posted. Ignored when `attach` is used. */
+  channelId: snowflake.optional(),
+  title: z.string().trim().max(256, "Title can be at most 256 characters.").optional().default(""),
+  description: z.string().trim().max(3000, "Description can be at most 3,000 characters.").optional().default(""),
   mode: z.enum(["reaction", "buttons", "dropdown"]),
   messageType: z.enum(["embed", "plain"]).optional().default("embed"),
+  /** Show the automatic "Default / role list" in the message. */
+  showRoleList: z.boolean().optional().default(true),
+  /** false = save as a draft and post later. */
+  sendNow: z.boolean().optional().default(true),
+  /** Add the roles to a message that already exists instead of posting a new one. */
+  attach: z.object({ channelId: snowflake, messageId: snowflake }).optional(),
   options: z.array(optionSchema).max(25).optional().default([]),
 });
 
 const patchPanelSchema = z.object({
   panelId: z.string().trim().min(1),
-  action: z.enum(["update", "duplicate"]).optional().default("update"),
-  targetChannelId: z.string().trim().regex(/^\d{15,22}$/).optional(),
+  action: z
+    .enum(["update", "duplicate", "send", "resend", "set_active", "set_active_all"])
+    .optional()
+    .default("update"),
+  targetChannelId: snowflake.optional(),
   title: z.string().trim().min(1, "Panel title is required.").max(256).optional(),
   description: z.string().trim().min(1, "Panel description is required.").max(3000).optional(),
   messageType: z.enum(["embed", "plain"]).optional(),
+  showRoleList: z.boolean().optional(),
   options: z.array(optionSchema).max(25).optional(),
+  /** update on a draft: true = send it now. */
+  sendNow: z.boolean().optional(),
+  active: z.boolean().optional(),
+  deleteOld: z.boolean().optional(),
 });
 
 type Ctx = { params: Promise<{ guildId: string }> };
@@ -46,9 +65,11 @@ function fail(error: string, status: number) {
   return NextResponse.json({ error }, { status, headers: NO_STORE });
 }
 
+const isPending = (messageId: unknown) => String(messageId || "").startsWith("pending");
+
 /**
  * GET — everything the Create/Edit pages need in one light request:
- * live roles, channels, bot permissions and the panel(s).
+ * live roles, channels, server emojis, bot permissions and the panel(s).
  * `?panelId=...` additionally returns that single panel as `panel`.
  */
 export async function GET(req: Request, context: Ctx) {
@@ -89,6 +110,7 @@ export async function GET(req: Request, context: Ctx) {
       guild: discordCtx.guild || { id: guildId, name: access.guildName, iconUrl: null },
       roles: discordCtx.roles,
       channels: discordCtx.channels,
+      emojis: discordCtx.emojis,
       botCheck: discordCtx.botCheck,
       panels: mapped,
       panel: panelId ? mapped[0] : null,
@@ -112,6 +134,14 @@ export async function POST(req: Request, context: Ctx) {
     return fail(parsed.error.issues[0]?.message || "Invalid panel data.", 400);
   }
   const d = parsed.data;
+  const attached = Boolean(d.attach);
+  const channelId = d.attach?.channelId ?? d.channelId;
+
+  if (!channelId) return fail("Select a Discord channel.", 400);
+  if (!attached) {
+    if (!d.title) return fail("Panel title is required.", 400);
+    if (!d.description) return fail("Panel description is required.", 400);
+  }
 
   // Validate against the REAL server so a crafted request can't post into
   // another server's channel or hand out roles that don't exist here.
@@ -119,10 +149,7 @@ export async function POST(req: Request, context: Ctx) {
   if (ctx.roles.length === 0) {
     return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
   }
-  if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) {
-    return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
-  }
-  if (!channelIsUsable(d.channelId, ctx.channels)) {
+  if (!channelIsUsable(channelId, ctx.channels)) {
     return fail("That channel isn't a text channel in this server.", 400);
   }
   const checked = validatePanel({
@@ -133,44 +160,90 @@ export async function POST(req: Request, context: Ctx) {
     options: d.options,
     roles: ctx.roles,
     botTopRoleName: ctx.botCheck.botTopRoleName,
+    emojis: ctx.emojis,
+    showRoleList: d.showRoleList,
+    attached,
   });
   if (!checked.ok) return fail(checked.error, 400);
 
-  const panelId = crypto.randomBytes(6).toString("hex");
-  const now = new Date();
   const { panels } = await getRoleLogicCollections();
 
-  // Unique pending placeholder avoids a clash on the (guild_id, message_id) index
-  await panels.insertOne({
-    panel_id: panelId,
-    guild_id: guildId,
-    channel_id: d.channelId,
-    message_id: `pending_${panelId}`,
-    title: d.title,
-    description: d.description,
-    mode: d.mode,
-    message_type: d.messageType,
-    options: checked.value,
-    created_by: sess.user.discordId || sess.user.sub,
-    created_at: now,
-    updated_at: now,
-  });
+  // Attaching: the message must exist, be readable, and be usable for this panel type.
+  if (d.attach) {
+    const info = await fetchDiscordMessage(d.attach.channelId, d.attach.messageId);
+    if (!info) {
+      return fail(
+        "I couldn't read that message. Check the link and that the bot can view and read history in that channel.",
+        400
+      );
+    }
+    if (d.mode !== "reaction" && !info.sentByThisBot) {
+      return fail(
+        "Buttons and dropdowns can only be added to messages the bot sent. Use emoji reactions for this message, or create a new panel.",
+        400
+      );
+    }
+    if (d.mode === "reaction") {
+      const ours = new Set(checked.value.map((o) => o.emoji));
+      const others = info.reactions.filter((r) => !ours.has(r));
+      if (others.length + ours.size > MAX_OPTIONS.reaction) {
+        return fail(
+          `That message already has ${others.length} different reactions; Discord allows 20 per message in total.`,
+          400
+        );
+      }
+    }
+    const taken = await panels.findOne({ guild_id: guildId, message_id: d.attach.messageId });
+    if (taken) return fail("That message already has a role panel.", 409);
+  }
 
-  let syncJobId: string;
+  const panelId = crypto.randomBytes(6).toString("hex");
+  const now = new Date();
+  const draft = !d.sendNow;
+
   try {
+    await panels.insertOne({
+      panel_id: panelId,
+      guild_id: guildId,
+      channel_id: channelId,
+      // Unique placeholder avoids a clash on the (guild_id, message_id) index
+      message_id: d.attach ? d.attach.messageId : `pending_${panelId}`,
+      title: d.title || (attached ? "Existing message" : ""),
+      description: d.description,
+      mode: d.mode,
+      message_type: d.messageType,
+      show_role_list: d.showRoleList,
+      attached,
+      active: true,
+      draft,
+      options: checked.value,
+      created_by: sess.user.discordId || sess.user.sub,
+      created_at: now,
+      updated_at: now,
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && (error as { code?: number }).code === 11000) {
+      return fail("That message already has a role panel.", 409);
+    }
+    throw error;
+  }
+
+  // A draft is only stored: nothing is posted until someone presses Send.
+  let syncJobId: string | null = null;
+  if (!draft) {
     syncJobId = await enqueueBotSyncJob({
       guildId,
       action: "panel_create",
       panelId,
-      channelId: d.channelId,
+      channelId,
       requestedBy: sess.user.discordId || sess.user.sub,
     });
-  } catch (error) {
-    await panels.deleteOne({ guild_id: guildId, panel_id: panelId });
-    throw error;
   }
 
-  return NextResponse.json({ ok: true, panelId, syncJobId }, { status: 201, headers: NO_STORE });
+  return NextResponse.json(
+    { ok: true, panelId, syncJobId, draft },
+    { status: 201, headers: NO_STORE }
+  );
 }
 
 export async function PATCH(req: Request, context: Ctx) {
@@ -189,88 +262,223 @@ export async function PATCH(req: Request, context: Ctx) {
   }
 
   const d = parsed.data;
+  const requestedBy = sess.user.discordId || sess.user.sub;
   const { panels } = await getRoleLogicCollections();
+
+  // ---- Pause / resume EVERY panel in the server --------------------------------
+  if (d.action === "set_active_all") {
+    if (d.active === undefined) return fail("`active` is required.", 400);
+    const all = await panels.find({ guild_id: guildId }).toArray();
+    await panels.updateMany(
+      { guild_id: guildId },
+      { $set: { active: d.active, updated_at: new Date() } }
+    );
+    let queued = 0;
+    for (const p of all) {
+      // Drafts and unsent panels have no Discord message to refresh yet.
+      if (p.draft || isPending(p.message_id)) continue;
+      await enqueueBotSyncJob({
+        guildId,
+        action: "panel_refresh",
+        panelId: String(p.panel_id),
+        channelId: String(p.channel_id || ""),
+        requestedBy,
+      });
+      queued += 1;
+    }
+    return NextResponse.json({ ok: true, count: all.length, queued }, { headers: NO_STORE });
+  }
+
   const existing = await panels.findOne({ guild_id: guildId, panel_id: d.panelId });
   if (!existing) return fail("Panel not found.", 404);
+  const isDraft = Boolean(existing.draft);
+  const isAttached = Boolean(existing.attached);
 
-  const requestedBy = sess.user.discordId || sess.user.sub;
+  // ---- Pause / resume one panel --------------------------------------------------
+  if (d.action === "set_active") {
+    if (d.active === undefined) return fail("`active` is required.", 400);
+    await panels.updateOne(
+      { guild_id: guildId, panel_id: d.panelId },
+      { $set: { active: d.active, updated_at: new Date() } }
+    );
+    let syncJobId: string | null = null;
+    if (!isDraft && !isPending(existing.message_id)) {
+      syncJobId = await enqueueBotSyncJob({
+        guildId,
+        action: "panel_refresh",
+        panelId: d.panelId,
+        channelId: String(existing.channel_id || ""),
+        requestedBy,
+      });
+    }
+    return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });
+  }
 
+  // ---- Send again: new message, the old one stops working ------------------------
+  if (d.action === "resend") {
+    if (isAttached) return fail("A panel attached to an existing message can't be sent again.", 400);
+    if (isDraft) return fail("This panel is a draft. Use Send instead.", 400);
+    if (isPending(existing.message_id)) {
+      return fail("This panel hasn't been posted yet. Wait for the first send to finish.", 409);
+    }
+    const target = d.targetChannelId || String(existing.channel_id);
+    const ctx = await fetchGuildDiscordContext(guildId);
+    if (ctx.channels.length > 0 && !channelIsUsable(target, ctx.channels)) {
+      return fail("That channel isn't a text channel in this server.", 400);
+    }
+    const syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: "panel_resend",
+      panelId: d.panelId,
+      channelId: target,
+      deleteOld: d.deleteOld,
+      requestedBy,
+    });
+    return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });
+  }
+
+  // ---- Send a draft ---------------------------------------------------------------
+  if (d.action === "send") {
+    if (!isDraft) return fail("This panel has already been sent.", 400);
+    const ctx = await fetchGuildDiscordContext(guildId);
+    if (ctx.roles.length === 0) {
+      return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
+    }
+    // Roles may have changed since the draft was saved: re-check before posting.
+    const stale = validatePanel({
+      mode: existing.mode,
+      messageType: existing.message_type === "plain" ? "plain" : "embed",
+      title: String(existing.title || ""),
+      description: String(existing.description || ""),
+      options: (Array.isArray(existing.options) ? existing.options : []).map((o: unknown) =>
+        optionSchema.parse(o)
+      ),
+      roles: ctx.roles,
+      botTopRoleName: ctx.botCheck.botTopRoleName,
+      emojis: ctx.emojis,
+      showRoleList: existing.show_role_list !== false,
+      attached: isAttached,
+    });
+    if (!stale.ok) return fail(`Fix the draft before sending: ${stale.error}`, 400);
+
+    await panels.updateOne(
+      { guild_id: guildId, panel_id: d.panelId },
+      { $set: { draft: false, updated_at: new Date() } }
+    );
+    const syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: "panel_create",
+      panelId: d.panelId,
+      channelId: String(existing.channel_id || ""),
+      requestedBy,
+    });
+    return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });
+  }
+
+  // ---- Duplicate --------------------------------------------------------------------
   if (d.action === "duplicate") {
+    if (isAttached) {
+      return fail("A panel attached to an existing message can't be duplicated. Create a new panel instead.", 400);
+    }
     const ctx = await fetchGuildDiscordContext(guildId);
     const targetCh = d.targetChannelId || String(existing.channel_id);
-    if (!ctx.roles.length) return fail("Couldn't read this server's roles from Discord.", 502);
-    if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
-    if (!channelIsUsable(targetCh, ctx.channels)) return fail("That channel isn't a text channel in this server.", 400);
-    const mode = existing.mode === "reaction" || existing.mode === "dropdown" ? existing.mode : "buttons";
-    const messageType = existing.message_type === "plain" ? "plain" : "embed";
-    const rawOptions = Array.isArray(existing.options) ? existing.options : [];
-    const parsedOptions = z.array(optionSchema).safeParse(rawOptions);
-    if (!parsedOptions.success) return fail("The saved panel options are invalid. Edit the original panel before duplicating it.", 400);
-    const title = `${String(existing.title || "Panel").slice(0, 240)} (Copy)`;
-    const description = String(existing.description || "");
-    const checked = validatePanel({ mode, messageType, title, description, options: parsedOptions.data,
-      roles: ctx.roles, botTopRoleName: ctx.botCheck.botTopRoleName });
-    if (!checked.ok) return fail(checked.error, 400);
+    if (ctx.channels.length > 0 && !channelIsUsable(targetCh, ctx.channels)) {
+      return fail("That channel isn't a text channel in this server.", 400);
+    }
     const newPanelId = crypto.randomBytes(6).toString("hex");
     const now = new Date();
-    await panels.insertOne({ panel_id: newPanelId, guild_id: guildId, channel_id: targetCh,
-      message_id: `pending_${newPanelId}`, title, description, mode, message_type: messageType,
-      options: checked.value, created_by: requestedBy, created_at: now, updated_at: now });
-    let syncJobId: string;
-    try {
-      syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_create", panelId: newPanelId,
-        channelId: targetCh, requestedBy });
-    } catch (error) {
-      await panels.deleteOne({ guild_id: guildId, panel_id: newPanelId });
-      throw error;
-    }
+    await panels.insertOne({
+      panel_id: newPanelId,
+      guild_id: guildId,
+      channel_id: targetCh,
+      message_id: `pending_${newPanelId}`,
+      title: `${String(existing.title || "Panel").slice(0, 240)} (Copy)`,
+      description: String(existing.description || ""),
+      mode: existing.mode || "buttons",
+      message_type: existing.message_type || "embed",
+      show_role_list: existing.show_role_list !== false,
+      attached: false,
+      active: true,
+      draft: false,
+      options: Array.isArray(existing.options) ? existing.options : [],
+      created_by: requestedBy,
+      created_at: now,
+      updated_at: now,
+    });
+    const syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: "panel_create",
+      panelId: newPanelId,
+      channelId: targetCh,
+      requestedBy,
+    });
     return NextResponse.json({ ok: true, panelId: newPanelId, syncJobId }, { headers: NO_STORE });
   }
 
+  // ---- Update -------------------------------------------------------------------------
   const mode: "reaction" | "buttons" | "dropdown" =
-    existing.mode === "reaction" || existing.mode === "dropdown"
-      ? existing.mode
-      : "buttons";
+    existing.mode === "reaction" || existing.mode === "dropdown" ? existing.mode : "buttons";
   const nextMessageType: "embed" | "plain" =
     d.messageType ?? (existing.message_type === "plain" ? "plain" : "embed");
   const nextTitle = d.title ?? String(existing.title || "");
   const nextDescription = d.description ?? String(existing.description || "");
+  const nextShowList = d.showRoleList ?? existing.show_role_list !== false;
 
   const updates: Record<string, unknown> = { updated_at: new Date() };
-  if (d.title !== undefined) updates.title = d.title;
-  if (d.description !== undefined) updates.description = d.description;
-  if (d.messageType !== undefined) updates.message_type = d.messageType;
+  // An attached panel never writes message text, so these only matter for panels we posted.
+  if (!isAttached) {
+    if (d.title !== undefined) updates.title = d.title;
+    if (d.description !== undefined) updates.description = d.description;
+    if (d.messageType !== undefined) updates.message_type = d.messageType;
+    if (d.showRoleList !== undefined) updates.show_role_list = d.showRoleList;
+  }
 
-  // Validate the complete effective panel whenever any rendered field changes.
-  const optionsParsed = d.options !== undefined
-    ? z.array(optionSchema).safeParse(d.options)
-    : z.array(optionSchema).safeParse(Array.isArray(existing.options) ? existing.options : []);
-  if (!optionsParsed.success) return fail("Saved panel options are invalid. Rebuild the panel options before saving.", 400);
-
+  // Re-validate whenever anything that affects the rendered message changes.
   const ctx = await fetchGuildDiscordContext(guildId);
-  if (!ctx.roles.length) return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
-  if (!ctx.botCheck.hasManageRoles || !ctx.botCheck.botTopRoleId) return fail("The bot needs Manage Roles and a valid role position in this server.", 400);
-  const checked = validatePanel({ mode, messageType: nextMessageType, title: nextTitle,
-    description: nextDescription, options: optionsParsed.data, roles: ctx.roles,
-    botTopRoleName: ctx.botCheck.botTopRoleName });
+  if (ctx.roles.length === 0) {
+    return fail("Couldn't read this server's roles from Discord. Try again in a moment.", 502);
+  }
+  const optionsToCheck =
+    d.options ??
+    (Array.isArray(existing.options) ? existing.options : []).map((o: unknown) =>
+      optionSchema.parse(o)
+    );
+  const checked = validatePanel({
+    mode,
+    messageType: nextMessageType,
+    title: nextTitle,
+    description: nextDescription,
+    options: optionsToCheck,
+    roles: ctx.roles,
+    botTopRoleName: ctx.botCheck.botTopRoleName,
+    emojis: ctx.emojis,
+    showRoleList: nextShowList,
+    attached: isAttached,
+  });
   if (!checked.ok) return fail(checked.error, 400);
-  updates.options = checked.value;
+  if (d.options !== undefined) updates.options = checked.value;
+  if (!isAttached && nextMessageType === "plain" && nextDescription.length > PLAIN_DESCRIPTION_LIMIT) {
+    return fail(
+      `Plain messages show only the first ${PLAIN_DESCRIPTION_LIMIT} characters of the description.`,
+      400
+    );
+  }
+
+  const sendDraftNow = isDraft && d.sendNow === true;
+  if (sendDraftNow) updates.draft = false;
 
   await panels.updateOne({ guild_id: guildId, panel_id: d.panelId }, { $set: updates });
 
-  let syncJobId: string;
-  try {
-    syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_refresh", panelId: d.panelId,
-      channelId: String(existing.channel_id || ""), requestedBy });
-  } catch (error) {
-    const rollback: Record<string, unknown> = {};
-    for (const key of Object.keys(updates)) {
-      if (key === "updated_at") continue;
-      rollback[key] = existing[key] ?? null;
-    }
-    rollback.updated_at = existing.updated_at || new Date();
-    await panels.updateOne({ guild_id: guildId, panel_id: d.panelId }, { $set: rollback });
-    throw error;
+  // Saving a draft changes only the stored copy: nothing is on Discord to refresh.
+  let syncJobId: string | null = null;
+  if (!isDraft || sendDraftNow) {
+    syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: sendDraftNow ? "panel_create" : "panel_refresh",
+      panelId: d.panelId,
+      channelId: String(existing.channel_id || ""),
+      requestedBy,
+    });
   }
 
   return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });
@@ -289,22 +497,26 @@ export async function DELETE(req: Request, context: Ctx) {
   if (!panelId) return fail("panelId is required.", 400);
 
   const { panels, panelAssignments } = await getRoleLogicCollections();
-  const removed = await panels.findOneAndDelete({ guild_id: guildId, panel_id: panelId });
+  const removed = await panels.findOneAndDelete({
+    guild_id: guildId,
+    panel_id: panelId,
+  });
   if (!removed) return fail("Panel not found (it may already be deleted).", 404);
-  const assignments = await panelAssignments.find({ guild_id: guildId, panel_id: panelId }).toArray();
   await panelAssignments.deleteMany({ guild_id: guildId, panel_id: panelId });
 
+  // Nothing to clean up in Discord for drafts or panels that were never posted.
   let syncJobId: string | null = null;
-  try {
-    if (removed.message_id && /^\d{15,22}$/.test(String(removed.message_id))) {
-      syncJobId = await enqueueBotSyncJob({ guildId, action: "panel_delete", panelId,
-        channelId: String(removed.channel_id || ""), messageId: String(removed.message_id || ""),
-        requestedBy: sess.user.discordId || sess.user.sub });
-    }
-  } catch (error) {
-    await panels.insertOne(removed);
-    if (assignments.length) await panelAssignments.insertMany(assignments);
-    throw error;
+  if (removed.message_id && !isPending(removed.message_id) && !removed.draft) {
+    syncJobId = await enqueueBotSyncJob({
+      guildId,
+      action: "panel_delete",
+      panelId,
+      channelId: String(removed.channel_id || ""),
+      messageId: String(removed.message_id || ""),
+      // An attached panel sits on an existing message: only strip our buttons/reactions.
+      attached: Boolean(removed.attached),
+      requestedBy: sess.user.discordId || sess.user.sub,
+    });
   }
 
   return NextResponse.json({ ok: true, syncJobId }, { headers: NO_STORE });

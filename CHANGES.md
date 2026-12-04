@@ -66,3 +66,42 @@
 - `bot.py`: deleting a role also removes it from groups and drops groups that become empty.
 - `cogs/rolelogic.py`: `/logic list` shows groups; `/logic edit` refuses rules with 2+ groups (edit them on the
   dashboard) and keeps single-group dashboard rules consistent.
+
+---
+
+# v1.3 — Reaction roles update (all changes are reaction roles only)
+
+1. **`:emoji_name:`** works. Type `:pog:` and it becomes this server's custom emoji (`<:pog:id>`, animated ones
+   `<a:name:id>`); standard shortcodes like `:fire:` also work. Typing `:po` suggests matching server emoji and the
+   picker has a "This server" tab. Unknown names give a clear error. Also works in `/reactionroles add`.
+2. **Min / max** per group on every panel type (including emoji). "At least" blocks removing a role that would
+   drop a member below the minimum; "At most" caps selections. The message heading shows it ("Choose 1–3").
+   For emoji panels the bot keeps the role if a reaction is removed below the minimum.
+3. **Removed the label/id text.** The embed footer (`<mode> role selection`) is gone, and audit-log reasons no longer
+   contain the panel id (`SSE Reaction Roles`). See the note in the hand-over about what I could not find.
+4. **Automatic role list is optional** ("Keep the list" / "Remove it"). Format: `**Default**` then one line per role.
+   The limit hint only appears when the group is actually restricted.
+5. **Double emoji fixed.** A role named `🎮 Gamer` with the emoji 🎮 shows `Gamer` (list, buttons, dropdown options, preview).
+6. **Add to an existing message.** Paste a message link; the dashboard fetches and previews it. Emoji reactions work on
+   any message; buttons/dropdowns only on messages the bot sent (a Discord rule) — enforced with a clear message.
+   The message text is never changed; deleting the panel removes only the roles, not your message.
+   Also `/reactionroles attach`.
+7. **Send now or save as draft** (all panel types). Drafts are stored only; "Send" posts them.
+8. **Send again.** Posts a new message; the previous message stops working (buttons/menus removed, reactions cleared,
+   clicks rejected). Optionally pick another channel and delete the old message. Also `/reactionroles resend`.
+9. **Pause / resume** one panel or **Pause all / Resume all**. Paused panels grey out buttons and menus, ignore
+   (and remove) reactions, and never give or remove roles. Also `/reactionroles pause` and `resume`.
+
+## API
+- `POST /panels`: `showRoleList`, `sendNow`, `attach: {channelId, messageId}`; options accept `min_select` and `:name:`.
+- `PATCH /panels` actions: `update`, `duplicate`, `send`, `resend`, `set_active`, `set_active_all`.
+- `GET /panels/message` (new): look up a message for attaching. `GET /panels` now also returns `emojis`.
+- New sync job `panel_resend`; `panel_delete` now carries `attached`.
+
+## Bot (deploy together with the website; bot first)
+- New `helpers/rr_text.py`; `cogs/reaction_roles.py` and `cogs/web_sync.py` updated.
+- Panels created before this version keep working unchanged (missing fields default to: active, sent, list shown, no minimum).
+
+## Fixes found while testing
+- Reactions on a re-synced attached message are added in the panel's order (a set was shuffling them).
+- The "Remove" button on existing-message panels now has the matching accessible name.

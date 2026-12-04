@@ -128,10 +128,20 @@ async function ensureWebSyncIndexes(webSync: Collection<Document>) {
 
 export async function enqueueBotSyncJob(params: {
   guildId: string;
-  action: "reconcile_guild" | "autorole_reconcile" | "panel_create" | "panel_refresh" | "panel_delete";
+  action:
+    | "reconcile_guild"
+    | "autorole_reconcile"
+    | "panel_create"
+    | "panel_refresh"
+    | "panel_delete"
+    | "panel_resend";
   panelId?: string | null;
   channelId?: string | null;
   messageId?: string | null;
+  /** panel_delete: the panel lived on an existing message, so don't delete that message. */
+  attached?: boolean;
+  /** panel_resend: also delete the previous message (otherwise it is just disabled). */
+  deleteOld?: boolean;
   requestedBy: string;
 }): Promise<string> {
   const { webSync } = await getRoleLogicCollections();
@@ -144,6 +154,8 @@ export async function enqueueBotSyncJob(params: {
     panel_id: params.panelId || null,
     channel_id: params.channelId || null,
     message_id: params.messageId || null,
+    attached: Boolean(params.attached),
+    delete_old: Boolean(params.deleteOld),
     status: "pending",
     attempts: 0,
     next_attempt_at: now,

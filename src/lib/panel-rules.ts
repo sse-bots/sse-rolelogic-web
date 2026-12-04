@@ -6,6 +6,13 @@
  * client components and server routes (no Node / DB imports here).
  */
 
+export interface ServerEmoji {
+  id: string;
+  name: string;
+  animated: boolean;
+  available?: boolean;
+}
+
 export type PanelMode = "reaction" | "buttons" | "dropdown";
 export type MessageType = "embed" | "plain";
 export type GroupMode = "exclusive" | "multi";
@@ -102,6 +109,129 @@ export function checkEmoji(raw: string): EmojiCheck {
 }
 
 // ---------------------------------------------------------------------------
+// `:emoji_name:` shortcodes
+// ---------------------------------------------------------------------------
+
+/** Common Discord shortcodes for standard emoji, so `:fire:` works like in Discord. */
+export const UNICODE_SHORTCODES: Record<string, string> = {
+  smile: "😄", grin: "😁", joy: "😂", heart: "❤️", fire: "🔥", star: "⭐", sparkles: "✨",
+  tada: "🎉", thumbsup: "👍", thumbsdown: "👎", clap: "👏", wave: "👋", eyes: "👀", pray: "🙏",
+  muscle: "💪", ok_hand: "👌", rocket: "🚀", trophy: "🏆", crown: "👑", gem: "💎", moneybag: "💰",
+  video_game: "🎮", headphones: "🎧", art: "🎨", books: "📚", computer: "💻", movie_camera: "🎥",
+  musical_note: "🎵", microphone: "🎤", soccer: "⚽", basketball: "🏀", football: "🏈",
+  pizza: "🍕", hamburger: "🍔", coffee: "☕", beer: "🍺", cake: "🍰", bell: "🔔", loudspeaker: "📢",
+  mega: "📣", bulb: "💡", lock: "🔒", key: "🔑", shield: "🛡️", crossed_swords: "⚔️", dragon: "🐉",
+  fox: "🦊", cat: "🐱", dog: "🐶", panda_face: "🐼", unicorn: "🦄", earth_africa: "🌍", moon: "🌙",
+  sunny: "☀️", rainbow: "🌈", zap: "⚡", snowflake: "❄️", white_check_mark: "✅", x: "❌",
+  warning: "⚠️", question: "❓", exclamation: "❗", information_source: "ℹ️", robot: "🤖",
+  ghost: "👻", skull: "💀", alien: "👽", purple_heart: "💜", blue_heart: "💙", green_heart: "💚",
+  yellow_heart: "💛", orange_heart: "🧡", black_heart: "🖤", white_heart: "🤍", brain: "🧠",
+  mage: "🧙", ninja: "🥷", detective: "🕵️", boom: "💥", 100: "💯", one: "1️⃣", two: "2️⃣",
+  three: "3️⃣", four: "4️⃣", five: "5️⃣", flag_in: "🇮🇳", flag_us: "🇺🇸", flag_gb: "🇬🇧",
+};
+
+const SHORTCODE = /^:([A-Za-z0-9_]{2,32}):$/;
+
+/**
+ * Accepts everything `checkEmoji` does, plus `:emoji_name:`:
+ *  - a custom emoji of THIS server (case-insensitive) becomes `<:name:id>` / `<a:name:id>`;
+ *  - otherwise a standard shortcode such as `:fire:` becomes the unicode emoji.
+ */
+export function resolveEmojiInput(
+  raw: string,
+  serverEmojis: ReadonlyArray<ServerEmoji> = []
+): EmojiCheck {
+  const value = (raw || "").trim();
+  if (!value) return { ok: false, error: "Emoji is required." };
+
+  const m = SHORTCODE.exec(value);
+  if (m) {
+    const wanted = m[1].toLowerCase();
+    const custom = serverEmojis.find(
+      (e) => e.name.toLowerCase() === wanted && e.available !== false
+    );
+    if (custom) {
+      return { ok: true, value: `<${custom.animated ? "a" : ""}:${custom.name}:${custom.id}>` };
+    }
+    const unicode = UNICODE_SHORTCODES[wanted];
+    if (unicode) return { ok: true, value: unicode };
+    return {
+      ok: false,
+      error: `This server has no emoji named :${m[1]}:. Pick one from the list or type the emoji itself.`,
+    };
+  }
+  return checkEmoji(value);
+}
+
+/** Turn a stored emoji into an image URL for custom emoji (null for unicode). */
+export function customEmojiUrl(value: string): string | null {
+  const m = /^<(a?):[A-Za-z0-9_]{2,32}:(\d{15,22})>$/.exec(value || "");
+  return m ? `https://cdn.discordapp.com/emojis/${m[2]}.${m[1] ? "gif" : "png"}?size=48` : null;
+}
+
+// ---------------------------------------------------------------------------
+// Duplicate emoji in labels ("🎮 🎮 Gamer")
+// ---------------------------------------------------------------------------
+
+const ANY_EMOJI =
+  String.raw`(?:<a?:[A-Za-z0-9_]{2,32}:\d{15,22}>|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|` +
+  String.raw`\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*` +
+  String.raw`(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*)*[\u{E0020}-\u{E007F}]*)`;
+const SEP = String.raw`[\s\-|·:–—]*`;
+const LEADING = new RegExp(`^\\s*(${ANY_EMOJI})${SEP}`, "u");
+const TRAILING = new RegExp(`${SEP}(${ANY_EMOJI})\\s*$`, "u");
+const normEmoji = (v: string) => (v || "").replace(/\uFE0F/g, "").trim();
+
+/**
+ * Mirrors the bot's `clean_label`. A role named "🎮 Gamer" with the option emoji 🎮 used to
+ * render "🎮 🎮 Gamer". When an option emoji is set: a label that is just the role name
+ * loses ANY leading emoji; a label the admin typed only loses an identical emoji.
+ * Never returns an empty string.
+ */
+export function cleanLabel(label: string, emoji: string, roleName?: string | null): string {
+  let text = (label || "").trim();
+  const opt = (emoji || "").trim();
+  if (!text || !opt) return text;
+  const derived = roleName != null && text === roleName;
+
+  const lead = LEADING.exec(text);
+  if (lead && (derived || normEmoji(lead[1]) === normEmoji(opt))) {
+    const rest = text.slice(lead[0].length).trim();
+    if (rest) text = rest;
+  }
+  const trail = TRAILING.exec(text);
+  if (trail && normEmoji(trail[1]) === normEmoji(opt)) {
+    const rest = text.slice(0, trail.index).trim();
+    if (rest) text = rest;
+  }
+  return text;
+}
+
+// ---------------------------------------------------------------------------
+// Minimum / maximum per group and the heading hint
+// ---------------------------------------------------------------------------
+
+/** `default` -> `Default` (stored group keys are lower-case). */
+export function groupDisplay(key: string): string {
+  const k = (key || "default").trim();
+  return k.charAt(0).toUpperCase() + k.slice(1);
+}
+
+/** Mirrors the bot's `limit_hint`: null when the group is unrestricted. */
+export function limitHint(
+  mode: GroupMode,
+  minimum: number,
+  maximum: number,
+  optionCount: number
+): string | null {
+  if (mode === "exclusive") return minimum >= 1 ? "Choose one (required)" : "Choose one";
+  const capped = maximum < optionCount;
+  if (minimum <= 0) return capped ? `Choose up to ${maximum}` : null;
+  if (!capped) return `Choose at least ${minimum}`;
+  return minimum === maximum ? `Choose exactly ${maximum}` : `Choose ${minimum}–${maximum}`;
+}
+
+// ---------------------------------------------------------------------------
 // Text length estimate (mirrors ReactionRoles._embed / _plain_content)
 // ---------------------------------------------------------------------------
 
@@ -112,6 +242,7 @@ export interface MinimalOption {
   group: string;
   group_mode: GroupMode;
   max_select: number;
+  min_select?: number;
 }
 
 export function estimatePanelTextLength(args: {
@@ -119,7 +250,14 @@ export function estimatePanelTextLength(args: {
   title: string;
   description: string;
   options: MinimalOption[];
+  /** false = the automatic role list is removed, so only the description counts. */
+  showRoleList?: boolean;
 }): number {
+  if (args.showRoleList === false) {
+    return args.messageType === "plain"
+      ? (`**${args.title.slice(0, 200)}**\n` + args.description.slice(0, PLAIN_DESCRIPTION_LIMIT)).length
+      : args.description.length;
+  }
   const groups = new Map<string, MinimalOption[]>();
   for (const o of args.options) {
     const k = groupKey(o.group);
@@ -135,9 +273,8 @@ export function estimatePanelTextLength(args: {
       first.group_mode === "exclusive"
         ? 1
         : Math.max(1, Math.min(25, first.max_select || 25));
-    lines.push(
-      `**${name}** · ${first.group_mode === "exclusive" ? "Choose one" : `Choose up to ${limit}`}`
-    );
+    const hint = limitHint(first.group_mode, first.min_select || 0, limit, items.length);
+    lines.push(`**${groupDisplay(name)}**${hint ? ` · ${hint}` : ""}`);
     for (const o of items) {
       const emoji = o.emoji ? `${o.emoji} ` : "";
       // "<@&" + 19-digit id + ">" is 23 chars
@@ -152,6 +289,16 @@ export function estimatePanelTextLength(args: {
     ).length;
   }
   return (args.description + "\n\n" + lines.join("\n")).length;
+}
+
+/** Parse a Discord message link into its ids (works for discord.com, ptb. and canary.). */
+export function parseMessageLink(
+  raw: string
+): { guildId: string; channelId: string; messageId: string } | null {
+  const m = /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)/.exec(
+    raw || ""
+  );
+  return m ? { guildId: m[1], channelId: m[2], messageId: m[3] } : null;
 }
 
 export function textLimitFor(messageType: MessageType): number {

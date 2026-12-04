@@ -54,6 +54,7 @@ export function PanelEditorLoader({
         guild: j.guild,
         roles: j.roles,
         channels: j.channels,
+        emojis: j.emojis || [],
         botCheck: j.botCheck,
         panel: j.panel ?? null,
       });
